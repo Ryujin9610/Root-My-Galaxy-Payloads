@@ -1193,7 +1193,7 @@ static unsigned long long readiness_affinity_mask64(const cpu_set_t *mask) {
 static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
                                                 int waiter_core) {
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
-  int preferred = RMG_DIAG_COW_HELPER_CPU;
+  int preferred = rmg_diag_pi_helper_cpu();
   return preferred < CPU_SETSIZE && preferred != waiter_core &&
          CPU_ISSET(preferred, allowed) ? preferred : -1;
 #else
@@ -1353,7 +1353,7 @@ static void *readiness_mmap_lock_thread(void *arg) {
       ? readiness_affinity_mask64(&restored_mask) : 0;
   int locker_core = -1;
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
-  int target_core = RMG_DIAG_COW_HELPER_CPU;
+  int target_core = rmg_diag_pi_helper_cpu();
   cpu_set_t requested_mask, effective_mask;
   CPU_ZERO(&requested_mask);
   CPU_ZERO(&effective_mask);

@@ -6609,3 +6609,41 @@ before the PI trigger.
 Evidence: `build/pi-waiter-cpu6-strict-20261128/`
 `cpu-availability-watches-after-reboot-20261128.txt` (SHA-256
 `53A576C1C37AD571828F8569F560629E881F9F904817011D91A482B31158251E`).
+
+#### Dynamic PI helper refresh comparison
+
+The first dynamic-role build selected helper CPU4 and consumer CPU6 while the
+effective mask was `0x5f`. Before the second strict preflight, the mask changed
+to `0x6f`, so CPU4 was no longer allowed. That build stopped before
+`CMP_REQUEUE_PI` as intended. Its 166,936-byte artifact was
+`build/pi-waiter-dynamic-big-roles-20261128/rmg-pi-waiter-dynamic-big-roles-20261128.so`
+(SHA-256
+`7864DB73DC28854CD722913A9510012FB5FB09B5AFD6D230E323CFAF1C7E34A1`).
+
+The follow-up build kept the consumer on an allowed CPU and refreshed only the
+helper immediately before the PI trigger. At startup, mask `0x3f` selected
+helper CPU4 and consumer CPU5. At the final preflight, mask `0x6f` excluded
+CPU4; the selector moved the helper to CPU6 and retained consumer CPU5. Exact
+pin probes passed for waiter CPU0, observer CPU1, helper CPU6, and consumer
+CPU5, and the preflight restored the invoking thread's inherited mask. This
+confirms the helper-refresh path handles the observed mask change safely.
+
+`CMP_REQUEUE_PI` returned `-1` with `errno=35` (`EDEADLK`), and signaling the
+waiter returned success. The mprotect-helper monitor recorded 11 blocked-state
+samples (state values 82 then 68), but the target waiter remained at state 82
+with zero blocked samples. The readiness COW walk made zero calls, the canary
+scan found zero changed chunks, and the CFI readiness check missed at step 42.
+The final pipe summary was `done=0 root=0`; no read/write capability or uid
+change was observed. RMG reported failure code 255 at “Running kernel exploit”.
+There was no crash or reboot, and KernelSU was not loaded.
+
+The 167,336-byte AArch64 artifact is in
+`build/pi-waiter-dynamic-refresh-20261128/` as
+`rmg-pi-waiter-dynamic-refresh-20261128.so` (SHA-256
+`E155D21FF3A55E5885FE6CA3A700433529684F955EA8DE245CC49DE708797211`). It was
+configured for one RMG outer attempt. CFI, physical read/write, root, and
+KernelSU loading remain disabled in this diagnostic. Build settings are in
+`build-flags.txt` (SHA-256
+`918A5094E5106F810AD9FF71EEED5EEE64D9982A29E8D4A7A0FA0E6FD76478C0`); the
+captured UI result is in `run-result-ui-text.txt` in the same directory (SHA-256
+`4E5071CBD85AECBE92038AACB58683199F13505CA2872352875C1431CDEA7F19`).

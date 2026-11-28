@@ -288,8 +288,14 @@ void rmg_diag_checkpoint_text(const char *stage,
 #ifndef RMG_DIAG_PI_STRICT_PLACEMENT
 #define RMG_DIAG_PI_STRICT_PLACEMENT 0
 #endif
+#ifndef RMG_DIAG_PI_DYNAMIC_BIG_ROLES
+#define RMG_DIAG_PI_DYNAMIC_BIG_ROLES 0
+#endif
 #if RMG_DIAG_COW_STRICT_PLACEMENT && RMG_DIAG_PI_STRICT_PLACEMENT
 #error "select only one strict placement diagnostic"
+#endif
+#if RMG_DIAG_PI_DYNAMIC_BIG_ROLES && !RMG_DIAG_PI_STRICT_PLACEMENT
+#error "dynamic PI roles require strict PI placement checks"
 #endif
 #define RMG_DIAG_STRICT_ROLE_PLACEMENT \
   (RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
@@ -304,6 +310,27 @@ void rmg_diag_checkpoint_text(const char *stage,
 #endif
 #ifndef RMG_DIAG_COW_OBSERVER_CPU
 #define RMG_DIAG_COW_OBSERVER_CPU 0
+#endif
+
+#if RMG_DIAG_PI_DYNAMIC_BIG_ROLES
+extern int rmg_diag_pi_dynamic_helper_cpu;
+extern int rmg_diag_pi_dynamic_consumer_cpu;
+static inline int rmg_diag_pi_helper_cpu(void) {
+  int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu, __ATOMIC_ACQUIRE);
+  return cpu >= 0 ? cpu : RMG_DIAG_COW_HELPER_CPU;
+}
+static inline int rmg_diag_pi_consumer_cpu(void) {
+  int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
+                            __ATOMIC_ACQUIRE);
+  return cpu >= 0 ? cpu : RMG_DIAG_COW_CONSUMER_CPU;
+}
+#else
+static inline int rmg_diag_pi_helper_cpu(void) {
+  return RMG_DIAG_COW_HELPER_CPU;
+}
+static inline int rmg_diag_pi_consumer_cpu(void) {
+  return RMG_DIAG_COW_CONSUMER_CPU;
+}
 #endif
 
 #if RMG_DIAG_COW_STRICT_PLACEMENT
