@@ -6523,3 +6523,17 @@ the waiter-target payload was not retried.
 Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
 `cpu-availability-watch-followup-20261128.txt` (SHA-256
 `46A6DDC34F783598307EC59FAD6000BD7563712C84906030FD779B1FD3C215B3`).
+
+#### Late read-only CPU availability check
+
+A later read-only check sampled Shizuku PID 13710 from uptime 5,854.74 through
+5,989.98 seconds. Every listed Shizuku thread had affinity mask `0x5f` in
+repeated `taskset -ap` snapshots. WALT marked CPU 5 and CPU 7 isolated; CPU 4
+and CPU 6 were not isolated. Battery saver remained off and
+`sys.boot_completed` remained `1`. CPU 5 is the configured consumer core, and
+CPU 7 was used by the earlier blocked-waiter comparison, so this state still
+does not provide a comparable preflight. No RMG retry or payload was launched.
+
+Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
+`cpu-availability-watch-late-20261128.txt` (SHA-256
+`AA38AB229DC0A875DF2EC2FEA389C2CD2B385DB3AD40D4F6CA40CA0B9DD680F5`).

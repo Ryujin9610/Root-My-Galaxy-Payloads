@@ -1,0 +1,15 @@
+Read-only Shizuku/WALT availability follow-up
+Device: RFCT415LBWR, SM-G990B
+No RMG retry or payload was launched.
+
+Across the observed samples from uptime 5,854.74s through 5,989.98s,
+`taskset -ap 13710` reported mask `0x5f` for every listed Shizuku thread.
+The immediate repeated `taskset -ap` snapshots were also all `0x5f`.
+WALT `core_ctl/global_state` reported CPU4 isolated=0, CPU5 isolated=1,
+CPU6 isolated=0, and CPU7 isolated=1. CPU5 and CPU7 were therefore both
+unavailable to the intended comparison; CPU5 is the configured consumer
+core, and CPU7 was part of the earlier blocked-waiter setup.
+
+At uptime 5,989.98s, `sys.boot_completed=1` and
+`settings.global.low_power=0`. The phone remained booted and battery saver
+was off. No payload was launched because the required placement was absent.
