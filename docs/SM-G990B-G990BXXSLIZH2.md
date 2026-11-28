@@ -6583,3 +6583,29 @@ Evidence:
 - `build/pi-waiter-cpu6-strict-20261128/device-preflight-before-run.txt`
   (SHA-256
   `44AC0A87F4DFCAEAD93D6F4C2A2AF705AF09BFBBDD3D71CA52A481734102C37D`).
+
+#### Post-reboot CPU availability watches
+
+Three five-minute read-only windows were sampled at one-minute intervals,
+with starts ten minutes apart. A normal ADB reboot was sent between the first
+and second windows. Immediately after boot completion, CPUs 0-7 were online
+and WALT reported all CPUs unisolated; Shizuku had not started yet. By the
+first post-reboot watch sample, Shizuku was running again as PID 12778.
+
+Before the reboot, all six samples showed CPU4 unisolated, CPU6 isolated, and
+Shizuku mask `0x3f`. After the reboot, only two consecutive samples met the
+CPU4/CPU6 placement condition: at 23:06:44 and 23:07:45 local time, both CPUs
+were unisolated and Shizuku's mask was `0x5f`. At the next sample CPU4 was
+isolated and the mask had changed to `0x6f`. Later samples alternated to CPU6
+isolated with mask `0x3f`; the third window never became eligible. Battery
+saver remained off and the phone stayed booted throughout.
+
+The reboot briefly reset the observed isolation state but did not keep both
+assigned CPUs available. No payload or exploit was run during these windows.
+The observed `0x5f` interval is only a read-only eligibility indication; the
+strict variant's own exact thread-pinning checks remain necessary immediately
+before the PI trigger.
+
+Evidence: `build/pi-waiter-cpu6-strict-20261128/`
+`cpu-availability-watches-after-reboot-20261128.txt` (SHA-256
+`53A576C1C37AD571828F8569F560629E881F9F904817011D91A482B31158251E`).

@@ -1,0 +1,58 @@
+Read-only CPU availability watches before and after a normal reboot
+Device: Samsung Galaxy S21 FE SM-G990B
+Firmware: G990BXXSLIZH2; kernel: 5.4.289
+Candidate role CPUs: waiter 0, observer 1, mmap helper 4, consumer 6
+
+Three five-minute windows were sampled at one-minute intervals, with window
+start times ten minutes apart. Every sample reported sys.boot_completed=1,
+global low_power=0, and CPUs 4 and 6 online. No payload was launched.
+
+Between the first and second windows, a normal ADB reboot was sent. At boot
+completion (23:03:38 local time, uptime 22.52 seconds), CPUs 0-7 were online
+and WALT reported all CPUs unisolated. Shizuku was not yet running. It was
+running again by the first post-reboot window sample, as PID 12778.
+
+Columns below show WALT isolated state (0=not isolated, 1=isolated) and the
+Shizuku process affinity mask at each sample.
+
+Window 1 — 22:55:42 to 23:00:44, before reboot:
+
+| Local time | Uptime (s) | CPU4 isolated | CPU6 isolated | Shizuku mask |
+|---|---:|---:|---:|---:|
+| 22:55:42 | 8765.71 | 0 | 1 | 0x3f |
+| 22:56:43 | 8826.00 | 0 | 1 | 0x3f |
+| 22:57:43 | 8886.28 | 0 | 1 | 0x3f |
+| 22:58:43 | 8946.60 | 0 | 1 | 0x3f |
+| 22:59:44 | 9006.89 | 0 | 1 | 0x3f |
+| 23:00:44 | 9067.19 | 0 | 1 | 0x3f |
+
+Window 2 — 23:05:44 to 23:10:46, after reboot:
+
+| Local time | Uptime (s) | CPU4 isolated | CPU6 isolated | Shizuku mask |
+|---|---:|---:|---:|---:|
+| 23:05:44 | 148.83 | 0 | 1 | 0x3f |
+| 23:06:44 | 209.13 | 0 | 0 | 0x5f |
+| 23:07:45 | 269.45 | 0 | 0 | 0x5f |
+| 23:08:45 | 329.76 | 1 | 0 | 0x6f |
+| 23:09:45 | 390.04 | 0 | 1 | 0x3f |
+| 23:10:46 | 450.33 | 0 | 1 | 0x3f |
+
+Window 3 — 23:15:46 to 23:20:48, after reboot:
+
+| Local time | Uptime (s) | CPU4 isolated | CPU6 isolated | Shizuku mask |
+|---|---:|---:|---:|---:|
+| 23:15:46 | 750.64 | 1 | 0 | 0x6f |
+| 23:16:46 | 810.97 | 0 | 1 | 0x3f |
+| 23:17:47 | 871.29 | 0 | 1 | 0x3f |
+| 23:18:47 | 931.61 | 0 | 1 | 0x3f |
+| 23:19:47 | 991.92 | 0 | 1 | 0x3f |
+| 23:20:48 | 1052.24 | 0 | 1 | 0x3f |
+
+Only window 2 samples at 23:06:44 and 23:07:45 simultaneously showed CPUs 4
+and 6 unisolated and Shizuku mask 0x5f, which includes both role CPUs. This
+eligible state lasted for two consecutive observations, then changed: CPU4
+became isolated and the Shizuku mask moved to 0x6f. The third window did not
+produce an eligible sample. The reboot therefore reset the initial state,
+but did not keep the required placement available. The payload's own strict
+thread-placement preflight was not run; any future attempt still needs its
+fresh in-process checks immediately before the PI trigger.
