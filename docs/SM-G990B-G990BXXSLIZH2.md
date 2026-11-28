@@ -6494,3 +6494,19 @@ Evidence is under `build/pi-waiter-nice-step-logged-delay75-20261128/`:
 `9150DB64BFD48D58A64F8B3C8DF061BAAF86A56E1C0B7C130928D09F2EA9085`), and
 `device-post-run.txt` (SHA-256
 `9E8CC8C1A7E1FE169CA5BE2E8DCAC24ADB3B9E3D695B9CFEABF9243EE252440A`).
+
+#### Read-only CPU availability watch
+
+After the delayed-reboot window passed, Shizuku PID 13710 was sampled
+read-only for about five minutes. Its effective mask remained `0x6f` through
+uptime 4,930.67 seconds, with CPU 4 and CPU 7 isolated. It then changed to
+`0x3f` at uptimes 4,974.62 and 5,014.35; WALT marked CPUs 6 and 7 isolated.
+Battery saver remained off and `sys.boot_completed` remained `1`. No payload
+was launched during this watch. Neither state matched the earlier blocked
+waiter's `0xff` mask with CPU 7 available, so no further exploit attempt was
+made. Recheck the current launch context immediately before any future
+one-shot attempt and stop if the assigned cores or CPU 7 are unavailable.
+
+Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
+`cpu-availability-watch-20261128.txt` (SHA-256
+`1126203B2F72E6BB638457E3B94B6665FB97D486CC8D255CADE0BE7013B00CCE`).
