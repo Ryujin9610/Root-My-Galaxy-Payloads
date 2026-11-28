@@ -6510,3 +6510,16 @@ one-shot attempt and stop if the assigned cores or CPU 7 are unavailable.
 Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
 `cpu-availability-watch-20261128.txt` (SHA-256
 `1126203B2F72E6BB638457E3B94B6665FB97D486CC8D255CADE0BE7013B00CCE`).
+
+#### Continued read-only CPU preflight
+
+A further read-only watch sampled Shizuku PID 13710 five times from uptime
+5,225.81 through 5,399.11 seconds. Every sample returned affinity mask
+`0x3f`; WALT showed CPUs 6 and 7 isolated, while CPU 4 was not isolated.
+`taskset -ap` also showed `0x3f` for every listed Shizuku thread. Battery
+saver remained off and the phone remained booted. CPU 7 was unavailable, so
+the waiter-target payload was not retried.
+
+Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
+`cpu-availability-watch-followup-20261128.txt` (SHA-256
+`46A6DDC34F783598307EC59FAD6000BD7563712C84906030FD779B1FD3C215B3`).
