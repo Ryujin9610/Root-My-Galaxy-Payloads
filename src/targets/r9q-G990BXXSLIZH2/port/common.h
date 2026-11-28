@@ -285,6 +285,14 @@ void rmg_diag_checkpoint_text(const char *stage,
 #ifndef RMG_DIAG_COW_STRICT_PLACEMENT
 #define RMG_DIAG_COW_STRICT_PLACEMENT 0
 #endif
+#ifndef RMG_DIAG_PI_STRICT_PLACEMENT
+#define RMG_DIAG_PI_STRICT_PLACEMENT 0
+#endif
+#if RMG_DIAG_COW_STRICT_PLACEMENT && RMG_DIAG_PI_STRICT_PLACEMENT
+#error "select only one strict placement diagnostic"
+#endif
+#define RMG_DIAG_STRICT_ROLE_PLACEMENT \
+  (RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
 #ifndef RMG_DIAG_COW_WAITER_CPU
 #define RMG_DIAG_COW_WAITER_CPU 6
 #endif
@@ -335,6 +343,52 @@ void rmg_diag_checkpoint_text(const char *stage,
     RMG_DIAG_COW_CONSUMER_CPU == RMG_DIAG_COW_OBSERVER_CPU || \
     RMG_DIAG_COW_HELPER_CPU == RMG_DIAG_COW_OBSERVER_CPU
 #error "strict COW thread roles require distinct CPUs"
+#endif
+#endif
+
+#if RMG_DIAG_PI_STRICT_PLACEMENT
+#if !defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+    !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
+    !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+    !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+    !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+    !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+    !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+    !defined(RMG_DIAG_FOPS_READBACK_ONLY) || \
+    !RMG_DIAG_FOPS_READBACK_ONLY || \
+    !defined(RMG_DIAG_COW_CONSUMER_AFFINITY) || \
+    !RMG_DIAG_COW_CONSUMER_AFFINITY || \
+    !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG
+#error "strict PI placement requires guarded PI/uclamp tracing and durable logs"
+#endif
+#if (defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY) || \
+    (defined(RMG_DIAG_COW_REQUIRE_CPUS_67) && \
+     RMG_DIAG_COW_REQUIRE_CPUS_67) || \
+    (defined(RMG_DIAG_COW_PARENT_AFFINITY_ONLY) && \
+     RMG_DIAG_COW_PARENT_AFFINITY_ONLY) || \
+    (defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET) || \
+    (defined(APP_PHYS_P0_ORACLE) && APP_PHYS_P0_ORACLE) || \
+    (defined(RMG_DIAG_PIPE_HANDOFF) && RMG_DIAG_PIPE_HANDOFF) || \
+    (defined(RMG_DIAG_CONTROLLED_MM) && RMG_DIAG_CONTROLLED_MM) || \
+    (defined(RMG_DIAG_CONTROLLED_RECLAIM_ONLY) && \
+     RMG_DIAG_CONTROLLED_RECLAIM_ONLY) || \
+    (defined(RMG_DIAG_LOAD_ONLY) && RMG_DIAG_LOAD_ONLY) || \
+    (defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY) || \
+    (defined(RMG_DIAG_FDSET_PREFLIGHT_ONLY) && \
+     RMG_DIAG_FDSET_PREFLIGHT_ONLY)
+#error "strict PI placement cannot be combined with another diagnostic route"
+#endif
+#if RMG_DIAG_COW_WAITER_CPU < 0 || RMG_DIAG_COW_WAITER_CPU > 63 || \
+    RMG_DIAG_COW_CONSUMER_CPU < 0 || RMG_DIAG_COW_CONSUMER_CPU > 63 || \
+    RMG_DIAG_COW_HELPER_CPU < 0 || RMG_DIAG_COW_HELPER_CPU > 63 || \
+    RMG_DIAG_COW_OBSERVER_CPU < 0 || RMG_DIAG_COW_OBSERVER_CPU > 63 || \
+    RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_CONSUMER_CPU || \
+    RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_HELPER_CPU || \
+    RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_OBSERVER_CPU || \
+    RMG_DIAG_COW_CONSUMER_CPU == RMG_DIAG_COW_HELPER_CPU || \
+    RMG_DIAG_COW_CONSUMER_CPU == RMG_DIAG_COW_OBSERVER_CPU || \
+    RMG_DIAG_COW_HELPER_CPU == RMG_DIAG_COW_OBSERVER_CPU
+#error "strict PI placement requires four distinct valid CPU roles"
 #endif
 #endif
 

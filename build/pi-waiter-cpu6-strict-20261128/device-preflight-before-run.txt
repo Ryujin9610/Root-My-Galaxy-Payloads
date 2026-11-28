@@ -1,0 +1,13 @@
+Read-only phone preflight before the CPU6 PI diagnostic
+Device: RFCT415LBWR, SM-G990B
+Fingerprint: samsung/r9qxeea/r9q:16/BP2A.250605.031.A3/G990BXXSLIZH2:user/release-keys
+Kernel: 5.4.289-qgki-32192773-abG990BXXSLIZH2
+sys.boot_completed=1; settings.global.low_power=0
+Uptime: 7342.39 seconds
+Shizuku PID 13710; all listed threads reported affinity mask 0x6f.
+WALT core_ctl/global_state: CPU4 isolated=1, CPU5 isolated=0,
+CPU6 isolated=0, CPU7 isolated=1.
+
+The candidate requires CPU0, CPU1, CPU4, and CPU6. Shizuku's effective mask
+excluded CPU4, so this preflight did not meet the role requirement. No RMG
+payload was launched during this check.

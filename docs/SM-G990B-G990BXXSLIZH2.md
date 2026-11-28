@@ -6537,3 +6537,47 @@ does not provide a comparable preflight. No RMG retry or payload was launched.
 Evidence: `build/pi-waiter-nice-step-logged-delay75-20261128/`
 `cpu-availability-watch-late-20261128.txt` (SHA-256
 `AA38AB229DC0A875DF2EC2FEA389C2CD2B385DB3AD40D4F6CA40CA0B9DD680F5`).
+
+#### Guarded CPU6 PI placement variant
+
+Added `RMG_DIAG_PI_STRICT_PLACEMENT` for the guarded PI/uclamp/FOPS-readback
+diagnostic. Its compile-time checks require durable COW tracing and the
+passive observer, and reject COW-only/CPU6-7 preflight, physical read/write,
+CFI-only, load-only, and other alternate routes. The variant assigns waiter
+CPU0, observer CPU1, mmap helper CPU4, and consumer CPU6.
+
+The strict preflight checks the effective mask and starts short-lived probe
+threads to pin each assigned role and verify its effective one-CPU mask and
+current CPU. It restores and verifies the invoking thread's inherited mask.
+This check runs once before KASLR and again just before `FUTEX_CMP_REQUEUE_PI`.
+The actual waiter, consumer, passive observer, and mmap helper pins are also
+checked in their worker paths; a detected placement failure records a route
+error and prevents later CFI/root stages. The second preflight stops before
+the PI requeue if any assigned role core has become unavailable.
+
+The 165,808-byte AArch64 artifact is
+`build/pi-waiter-cpu6-strict-20261128/rmg-pi-waiter-cpu6-strict-20261128.so`
+(SHA-256
+`76CC4F111826B048AADA1B90F29E5FACA900B42995390B3B7136DAA57523C50D`). It was
+built with NDK 27.1.12297006 / Android API 30. `PI_PROBE_ONLY`,
+`UCLAMP_TRIGGER_ONLY`, and `FOPS_READBACK_ONLY` are enabled; CFI, physical
+read/write, root, and KernelSU stages remain disabled. RMG must use one outer
+attempt. Compilation succeeded with existing unused-function warnings in
+`util.c`, `fops.c`, `pipe.c`, and `root.c`; the new placement code emitted no
+warnings.
+
+A fresh read-only preflight found Shizuku mask `0x6f`; WALT marked CPU4 and
+CPU7 isolated, while CPUs5 and 6 were not isolated. The candidate requires
+CPU4, so this state does not meet its role preflight and no payload was
+launched. A later attempt requires a fresh mask containing CPUs0, 1, 4, and 6
+(for example, `0x5f`) and matching WALT availability. This CPU6/CPU4 role
+layout is a separate comparison from the earlier CPU5/CPU7 blocked-waiter
+setup.
+
+Evidence:
+
+- `build/pi-waiter-cpu6-strict-20261128/build-flags.txt` (SHA-256
+  `435B3F6701AB833A97CDB1EE5B3CE4CA75CACB75FD9C79F39104347C230BF13D`).
+- `build/pi-waiter-cpu6-strict-20261128/device-preflight-before-run.txt`
+  (SHA-256
+  `D9864F05422C58507DDAC07A80BDE1E3006A5C71109607664F553ED3B521A9B7`).

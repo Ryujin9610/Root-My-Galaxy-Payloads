@@ -1000,7 +1000,7 @@ struct readiness_cow_ctx {
   int err;
   unsigned long iterations;
   long long elapsed_us;
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
   atomic_int affinity_ready;
   int affinity_errno;
   int affinity_core;
@@ -1192,7 +1192,7 @@ static unsigned long long readiness_affinity_mask64(const cpu_set_t *mask) {
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && RMG_DIAG_PASSIVE_COW_OBSERVER
 static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
                                                 int waiter_core) {
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int preferred = RMG_DIAG_COW_HELPER_CPU;
   return preferred < CPU_SETSIZE && preferred != waiter_core &&
          CPU_ISSET(preferred, allowed) ? preferred : -1;
@@ -1253,7 +1253,7 @@ static int readiness_pin_passive_observer(
     return -1;
   }
 
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int observer_target = RMG_DIAG_COW_OBSERVER_CPU;
   if (waiter_core != RMG_DIAG_COW_WAITER_CPU ||
       observer_target >= CPU_SETSIZE || observer_target == waiter_core ||
@@ -1352,7 +1352,7 @@ static void *readiness_mmap_lock_thread(void *arg) {
   unsigned long long restored_bits = restored_ret == 0
       ? readiness_affinity_mask64(&restored_mask) : 0;
   int locker_core = -1;
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int target_core = RMG_DIAG_COW_HELPER_CPU;
   cpu_set_t requested_mask, effective_mask;
   CPU_ZERO(&requested_mask);
@@ -3172,7 +3172,7 @@ void do_readiness_pause_route(void) {
     atomic_init(&cow_ctx.mprotect_started, 0);
     atomic_init(&cow_ctx.stop_mprotect, 0);
     atomic_init(&cow_ctx.done, 0);
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
     atomic_init(&cow_ctx.affinity_ready, 0);
     cow_ctx.affinity_errno = 0;
     cow_ctx.affinity_core = -1;
@@ -3330,12 +3330,30 @@ void do_readiness_pause_route(void) {
                                   readiness_mmap_lock_thread, &cow_ctx);
       if (thread_err == 0) {
         mmap_locker_started = 1;
+#if RMG_DIAG_PI_STRICT_PLACEMENT
+        int strict_locker_tid = 0;
+        while (!(strict_locker_tid = atomic_load_explicit(
+                     &cow_ctx.tid, memory_order_acquire)))
+          __asm__ volatile("yield" ::: "memory");
+        while (!atomic_load_explicit(&cow_ctx.affinity_ready,
+                                     memory_order_acquire))
+          __asm__ volatile("yield" ::: "memory");
+        if (cow_ctx.affinity_errno != 0) {
+          thread_err = cow_ctx.affinity_errno;
+          int expected = 0;
+          atomic_compare_exchange_strong(&route_placement_error,
+                                         &expected, thread_err);
+          pr_warning("strict PI placement rejected mmap helper tid=%d "
+                     "errno=%d\n",
+                     strict_locker_tid, thread_err);
+        }
+#endif
 #if defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY
         int locker_tid = 0;
         while (!(locker_tid = atomic_load_explicit(&cow_ctx.tid,
                                                     memory_order_acquire)))
           __asm__ volatile("yield" ::: "memory");
-#if RMG_DIAG_COW_STRICT_PLACEMENT
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
         while (!atomic_load_explicit(&cow_ctx.affinity_ready,
                                      memory_order_acquire))
           __asm__ volatile("yield" ::: "memory");
@@ -3358,29 +3376,36 @@ void do_readiness_pause_route(void) {
         }
 #endif
 #if defined(RMG_DIAG_PI_HELPER_STATE_TRACE_ACTIVE)
-        int helper_tid = 0;
-        while (!(helper_tid = atomic_load_explicit(&cow_ctx.tid,
-                                                    memory_order_acquire)))
-          __asm__ volatile("yield" ::: "memory");
-        monitor.helper_tid = helper_tid;
-        monitor.helper_stat_fd = readiness_open_task_stat(helper_tid);
-        if (monitor.helper_stat_fd < 0) {
-          monitor.helper_open_errno = errno;
-          thread_err = monitor.helper_open_errno;
-        } else {
+        if (thread_err == 0) {
+          int helper_tid = 0;
+          while (!(helper_tid = atomic_load_explicit(&cow_ctx.tid,
+                                                      memory_order_acquire)))
+            __asm__ volatile("yield" ::: "memory");
+          monitor.helper_tid = helper_tid;
+          monitor.helper_stat_fd = readiness_open_task_stat(helper_tid);
+          if (monitor.helper_stat_fd < 0) {
+            monitor.helper_open_errno = errno;
+            thread_err = monitor.helper_open_errno;
+          } else {
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-          rmg_diag_checkpoint("readiness-monitor-helper-open", helper_tid,
-                              monitor.helper_stat_fd);
+            rmg_diag_checkpoint("readiness-monitor-helper-open", helper_tid,
+                                monitor.helper_stat_fd);
 #endif
-          atomic_store_explicit(&monitor.helper_stat_ready, 1,
-                                memory_order_release);
-          pr_info("readiness monitor task ids waiter=%d mprotect_helper=%d\n",
-                  monitor.tid, helper_tid);
+            atomic_store_explicit(&monitor.helper_stat_ready, 1,
+                                  memory_order_release);
+            pr_info("readiness monitor task ids waiter=%d mprotect_helper=%d\n",
+                    monitor.tid, helper_tid);
+          }
         }
 #endif
       }
     }
     if (thread_err != 0) {
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT
+      int expected = 0;
+      atomic_compare_exchange_strong(&route_placement_error, &expected,
+                                     thread_err);
+#endif
       cfi_last_step = 36;
       cfi_last_errno = thread_err;
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG

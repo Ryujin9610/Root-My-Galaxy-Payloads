@@ -1,0 +1,50 @@
+Target: r9q-G990BXXSLIZH2 / SM-G990BXXSLIZH2
+NDK: 27.1.12297006 (r27b), Android API 30, AArch64
+Artifact: rmg-pi-waiter-cpu6-strict-20261128.so
+Artifact size: 165808 bytes
+Artifact SHA-256: 76CC4F111826B048AADA1B90F29E5FACA900B42995390B3B7136DAA57523C50D
+
+Role CPUs:
+- waiter: CPU0
+- observer: CPU1
+- passive COW mmap helper: CPU4
+- consumer: CPU6
+
+Build diagnostics:
+- RMG_DIAG_PI_PROBE_ONLY=1
+- RMG_DIAG_UCLAMP_TRIGGER_ONLY=1
+- RMG_DIAG_FOPS_READBACK_ONLY=1
+- RMG_DIAG_PI_HELPER_STATE_TRACE=1
+- RMG_DIAG_PASSIVE_COW_OBSERVER=1
+- RMG_DIAG_COW_CONSUMER_AFFINITY=1
+- RMG_DIAG_PASSIVE_COW_HELPER_CORE=4
+- RMG_DIAG_WAITER_CORE=0
+- RMG_DIAG_CONSUMER_CORE=6
+- RMG_DIAG_COW_WAITER_CPU=0
+- RMG_DIAG_COW_CONSUMER_CPU=6
+- RMG_DIAG_COW_HELPER_CPU=4
+- RMG_DIAG_COW_OBSERVER_CPU=1
+- RMG_DIAG_PI_STRICT_PLACEMENT=1
+- RMG_DIAG_COW_SEND_TRACE=1
+- RMG_DIAG_DURABLE_LOG=1
+- RMG_DIAG_COW_TRACE=1
+- RMG_DIAG_COW_PTE_MB=512
+- RMG_DIAG_UCLAMP_NICE_STEP=1
+- RMG_DIAG_LIVE_WCHAN_TRACE=1
+- RMG_DIAG_PI_FUTEX_CALL_TRACE=1
+- RMG_DIAG_COW_MPROTECT_DELAY_USEC=75
+
+Strict PI role preflight widens and restores only the calling thread's
+affinity, probes exact placement from short-lived worker threads, and verifies
+the restored mask. It runs before KASLR and again immediately before
+FUTEX_CMP_REQUEUE_PI. It requires CPU0, CPU1, CPU4, and CPU6 to be available.
+Waiter, consumer, passive observer, and mmap helper placement are checked
+again on their actual threads. Placement failures stop the route before the PI
+requeue when detected by the pre-trigger checks.
+
+No CFI, physical read/write, root, or KernelSU stage is enabled. RMG launch
+configuration must use one outer attempt.
+
+Build succeeded. Clang emitted only existing unused-function warnings in
+util.c, fops.c, pipe.c, and root.c; the new strict placement code emitted no
+warnings.
