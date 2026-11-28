@@ -6647,3 +6647,33 @@ KernelSU loading remain disabled in this diagnostic. Build settings are in
 `918A5094E5106F810AD9FF71EEED5EEE64D9982A29E8D4A7A0FA0E6FD76478C0`); the
 captured UI result is in `run-result-ui-text.txt` in the same directory (SHA-256
 `4E5071CBD85AECBE92038AACB58683199F13505CA2872352875C1431CDEA7F19`).
+
+#### Read-only WALT and affinity windows
+
+Three read-only windows were collected on 2026-11-29, with five-minute
+windows starting ten minutes apart. The phone stayed booted with battery saver
+off, CPUs 0-7 online, and no payload run occurred. The generic
+`/sys/devices/system/cpu/isolated` list was empty; WALT's runtime
+`core_ctl/global_state` separately reported which candidate CPUs were
+isolated.
+
+| Window (local time) | Shizuku task mask | WALT-isolated CPUs among 4-7 |
+| --- | --- | --- |
+| 00:04-00:09 | `0x6f` at the 00:08:52 snapshot | 4 and 7 at that snapshot |
+| 00:14-00:19 | `0x5f` in all six samples | 5 and 7 in all six samples |
+| 00:24-00:29 | `0x5f` in the first four samples, then `0x6f` in the last two | changed from 5 and 7 to 4 and 7 at 00:28:15 |
+
+The supplemental first-window `/proc` checks showed process-level affinity
+`0-7`; `taskset -ap` showed the narrower per-thread Shizuku masks listed
+above. The mask changed from `0x5f` to `0x6f` without rebooting. The dynamic
+role selector has a candidate pair in either state: helper CPU4 with consumer
+CPU6 under `0x5f`, or helper CPU5 with consumer CPU6 under `0x6f`, while waiter
+CPU0 and observer CPU1 remain available. Each run still needs its exact
+in-process pin checks. The observations show that role selection can follow
+the WALT rotation; they do not explain why the waiter missed the blocked state
+in the last exploit run.
+
+Evidence: `build/read-only-watches-20261129/watch-1-summary.txt` (SHA-256
+`8A0D374F4F904E04C059EA1B76193E2584BD3E3074C7BBD0F1B01FF0B96E93EB`) and
+`build/read-only-watches-20261129/watches-2-3-summary.txt` (SHA-256
+`1093CF8306E7C772F60203468ACB9D045427AE5400B3CCB487F9427D64A5E100`).
