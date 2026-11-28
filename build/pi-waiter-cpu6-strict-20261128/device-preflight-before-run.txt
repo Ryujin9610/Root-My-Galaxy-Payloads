@@ -11,3 +11,9 @@ CPU6 isolated=0, CPU7 isolated=1.
 The candidate requires CPU0, CPU1, CPU4, and CPU6. Shizuku's effective mask
 excluded CPU4, so this preflight did not meet the role requirement. No RMG
 payload was launched during this check.
+
+Follow-up read-only samples at uptimes 7544.88s, 7584.27s, and 7629.58s
+continued to report mask 0x6f for every listed Shizuku thread. WALT continued
+to report CPU4 isolated=1, CPU5 isolated=0, CPU6 isolated=0, and CPU7
+isolated=1. At the last sample, sys.boot_completed=1 and
+settings.global.low_power=0. No payload was launched during the watch.

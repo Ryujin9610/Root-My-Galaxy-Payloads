@@ -6569,10 +6569,12 @@ warnings.
 A fresh read-only preflight found Shizuku mask `0x6f`; WALT marked CPU4 and
 CPU7 isolated, while CPUs5 and 6 were not isolated. The candidate requires
 CPU4, so this state does not meet its role preflight and no payload was
-launched. A later attempt requires a fresh mask containing CPUs0, 1, 4, and 6
-(for example, `0x5f`) and matching WALT availability. This CPU6/CPU4 role
-layout is a separate comparison from the earlier CPU5/CPU7 blocked-waiter
-setup.
+launched. Three follow-up paired samples from uptime 7,544.88s through
+7,629.58s showed the same mask and WALT isolation state; the phone remained
+booted and battery saver remained off. A later attempt requires a fresh mask
+containing CPUs0, 1, 4, and 6 (for example, `0x5f`) and matching WALT
+availability. This CPU6/CPU4 role layout is a separate comparison from the
+earlier CPU5/CPU7 blocked-waiter setup.
 
 Evidence:
 
@@ -6580,4 +6582,4 @@ Evidence:
   `435B3F6701AB833A97CDB1EE5B3CE4CA75CACB75FD9C79F39104347C230BF13D`).
 - `build/pi-waiter-cpu6-strict-20261128/device-preflight-before-run.txt`
   (SHA-256
-  `D9864F05422C58507DDAC07A80BDE1E3006A5C71109607664F553ED3B521A9B7`).
+  `44AC0A87F4DFCAEAD93D6F4C2A2AF705AF09BFBBDD3D71CA52A481734102C37D`).
