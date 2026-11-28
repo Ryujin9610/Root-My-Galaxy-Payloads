@@ -69,11 +69,17 @@
 
 #if defined(RMG_DIAG_COW_MPROTECT_DELAY_USEC) && \
     RMG_DIAG_COW_MPROTECT_DELAY_USEC > 0
-#if !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
-    !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
+#if !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
     !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
-    !RMG_DIAG_PASSIVE_COW_OBSERVER
-#error "COW mprotect delay requires the passive COW-only observer"
+    !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+    ((!defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY) && \
+     (!defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+      !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+      !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+      !defined(RMG_DIAG_FOPS_READBACK_ONLY) || \
+      !RMG_DIAG_FOPS_READBACK_ONLY || \
+      !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG))
+#error "mprotect delay requires COW-only or fully guarded PI/uclamp readback tracing"
 #endif
 #if RMG_DIAG_COW_MPROTECT_DELAY_USEC > 1000000
 #error "COW mprotect delay must not exceed one second"
@@ -1996,7 +2002,7 @@ static void readiness_trace_live_helper_wchan(
 #endif
 
 #if defined(RMG_DIAG_LIVE_WCHAN_TRACE) && RMG_DIAG_LIVE_WCHAN_TRACE
-static void readiness_trace_live_d_wchan(
+static void readiness_trace_live_wchan(
     struct readiness_block_monitor *monitor, char task_state,
     unsigned long long polls, int gate, int runnable_after_gate,
     int pselect_active, int task_stat_fd) {
@@ -2028,7 +2034,7 @@ static void readiness_trace_live_d_wchan(
   int pselect_active_after = atomic_load_explicit(
       &monitor->pselect_active, memory_order_acquire);
   long long elapsed_us = readiness_now_us() - start_us;
-  pr_info("readiness live-D wchan tid=%d state_before=%c state_after=%c "
+  pr_info("readiness live wchan tid=%d state_before=%c state_after=%c "
           "polls=%llu gate=%d runnable_after_gate=%d "
           "pselect_active_before=%d pselect_active_after=%d "
           "elapsed_us=%lld wchan_errno=%d wchan=%s\n",
@@ -2045,7 +2051,7 @@ static void readiness_trace_live_d_wchan(
            task_state, state_after ? (char)state_after : '?', gate,
            runnable_after_gate, pselect_active, pselect_active_after,
            elapsed_us, wchan_errno, wchan[0] ? wchan : "unavailable");
-  rmg_diag_checkpoint_text("readiness-live-D-wchan", monitor->tid, polls,
+  rmg_diag_checkpoint_text("readiness-live-wchan", monitor->tid, polls,
                            detail);
 #endif
 #if defined(RMG_DIAG_LIVE_HELPER_SYSCALL_TRACE) && \
@@ -2188,6 +2194,10 @@ static void readiness_monitor_state_flush(
     const struct readiness_monitor_state_event *entry =
         &monitor->state_trace[i];
     const char *target = entry->target ? "mprotect-helper" : "waiter";
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
+    if (!entry->target)
+      target = "pi-owner";
+#endif
     pr_info("COWSTATE attempt=%d target=%s tid=%d state=%d polls=%llu "
             "gate=%d pselect_active=%d observer_cpu=%d at_us=%lld\n",
             route_attempt, target, entry->tid, entry->state, entry->polls,
@@ -2778,7 +2788,14 @@ static void *readiness_block_monitor_thread(void *arg) {
                             memory_order_release);
     }
 #endif
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
+    /* The PI-owner target can sleep interruptibly in S while blocked on the
+     * futex. In this guarded route, observe S or D only during the active
+     * pselect window before applying the one-shot scheduler trigger. */
+    if (task_state == 'D' || task_state == 'S') {
+#else
     if (task_state == 'D') {
+#endif
       int trigger_gate = atomic_load_explicit(&monitor->trigger_gate,
                                               memory_order_acquire);
       int runnable_after_gate = atomic_load_explicit(
@@ -2786,12 +2803,15 @@ static void *readiness_block_monitor_thread(void *arg) {
       int pselect_active = atomic_load_explicit(&monitor->pselect_active,
                                                 memory_order_acquire);
 #if defined(RMG_DIAG_LIVE_WCHAN_TRACE) && RMG_DIAG_LIVE_WCHAN_TRACE
-      if (!monitor->live_d_wchan_captured && trigger_gate &&
-          runnable_after_gate && pselect_active) {
+      int wchan_capture_ready = trigger_gate && pselect_active;
+#if !defined(RMG_DIAG_PI_OWNER_TARGET) || !RMG_DIAG_PI_OWNER_TARGET
+      wchan_capture_ready = wchan_capture_ready && runnable_after_gate;
+#endif
+      if (!monitor->live_d_wchan_captured && wchan_capture_ready) {
         monitor->live_d_wchan_captured = 1;
-        readiness_trace_live_d_wchan(monitor, task_state, polls,
-                                     trigger_gate, runnable_after_gate,
-                                     pselect_active, fd);
+        readiness_trace_live_wchan(monitor, task_state, polls,
+                                   trigger_gate, runnable_after_gate,
+                                   pselect_active, fd);
       }
 #endif
 #if defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY
@@ -2800,6 +2820,15 @@ static void *readiness_block_monitor_thread(void *arg) {
                                       trigger_gate, runnable_after_gate,
                                       pselect_active, fd);
 #endif
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
+      /* The rt-mutex owner is expected to be blocked before the route gate
+       * opens. Wait until the pselect spray is active, then trigger against
+       * this PI-blocked task; its earlier D-state is not a route failure. */
+      if (!trigger_gate || !pselect_active ||
+          !atomic_load_explicit(&monitor->pselect_active,
+                                memory_order_acquire))
+        continue;
+#else
       if (!trigger_gate) {
         atomic_store_explicit(&monitor->pre_gate_block, 1,
                               memory_order_release);
@@ -2819,6 +2848,8 @@ static void *readiness_block_monitor_thread(void *arg) {
 #endif
         break;
       }
+#endif
+#if !defined(RMG_DIAG_PI_OWNER_TARGET) || !RMG_DIAG_PI_OWNER_TARGET
       if (!runnable_after_gate) {
         if (!pselect_active ||
             !atomic_load_explicit(&monitor->pselect_active,
@@ -2841,9 +2872,10 @@ static void *readiness_block_monitor_thread(void *arg) {
 #endif
         break;
       }
-      /* A D-state sample counts as the intended waitpoint only while the
-       * target is still inside pselect. Recheck after sampling so later
-       * diagnostic proc reads cannot be mistaken for the COW fault. */
+#endif
+      /* A qualifying sleep-state sample counts as the intended waitpoint
+       * only while the target is still inside pselect. Recheck after sampling
+       * so later diagnostic proc reads cannot be mistaken for the COW fault. */
       int pselect_active_after_sample = atomic_load_explicit(
           &monitor->pselect_active, memory_order_acquire);
       if (!pselect_active || !pselect_active_after_sample) {
@@ -3171,9 +3203,21 @@ void do_readiness_pause_route(void) {
 #endif
 
     struct readiness_block_monitor monitor = {
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
+      .tid = atomic_load_explicit(&pi_owner_tid, memory_order_acquire),
+#else
       .tid = atomic_load(&waiter_tid),
+#endif
       .seq = route_attempt,
     };
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
+    pr_info("readiness monitor target=pi-owner tid=%d pselect_waiter=%d\n",
+            monitor.tid, atomic_load(&waiter_tid));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("readiness-monitor-target-pi-owner", monitor.tid,
+                        atomic_load(&waiter_tid));
+#endif
+#endif
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && RMG_DIAG_PASSIVE_COW_OBSERVER
     monitor.observer_core = -1;
     monitor.helper_core = -1;

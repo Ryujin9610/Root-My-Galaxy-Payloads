@@ -15,6 +15,7 @@ atomic_int waiter_waiting;
 atomic_int sanitize_ready;
 atomic_int owner_started;
 atomic_int owner_chain_done;
+atomic_int pi_owner_tid;
 atomic_int route_done;
 atomic_int waiter_tid;
 atomic_int punch_consume_go;
@@ -385,6 +386,13 @@ void *owner_thread_w32(void *arg __attribute__((unused))) {
 
 void *owner_thread(void *arg __attribute__((unused))) {
   disable_rseq_for_thread();
+  int tid = (int)syscall(SYS_gettid);
+  atomic_store_explicit(&pi_owner_tid, tid, memory_order_release);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint_text("pi-owner-thread", tid, 0,
+                           "target=owner-chain,op=FUTEX_LOCK_PI");
+#endif
+  pr_info("pi-owner thread tid=%d target=owner-chain\n", tid);
 
   long lock_target = futex_op(&f_pi_target, FUTEX_LOCK_PI, 0, NULL, NULL, 0);
   if (lock_target != 0) {
@@ -944,6 +952,21 @@ void run_main_route_threads(void) {
     long kr = syscall(SYS_tgkill, getpid(), wtid, SIGUSR1);
     pr_info("SIGUSR1 -> waiter tid=%d ret=%ld\n", wtid, kr);
   }
+
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  /* Save the syscall result after signaling, so durable I/O does not delay
+   * the wake that exercises the requeue-waiter path. */
+  char requeue_result_text[80];
+  snprintf(requeue_result_text, sizeof(requeue_result_text),
+           "ret=%ld,errno=%d,target=waiter_thread", requeue_ret,
+           requeue_errno);
+  unsigned long long requeue_value =
+      requeue_ret < 0 ? (unsigned long long)(-requeue_ret)
+                      : (unsigned long long)requeue_ret;
+  rmg_diag_checkpoint_text("cmp-requeue-pi-result", requeue_value,
+                           (unsigned long long)requeue_errno,
+                           requeue_result_text);
+#endif
 
   while (!atomic_load(&route_done)) {
     if (atomic_exchange(&pipe_prepare_request, 0)) {

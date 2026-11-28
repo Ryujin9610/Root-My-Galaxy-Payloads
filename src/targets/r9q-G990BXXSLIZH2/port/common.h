@@ -113,6 +113,18 @@ void rmg_diag_checkpoint_text(const char *stage,
      !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
 #error "uclamp nice-step probe requires the guarded PI/uclamp diagnostic"
 #endif
+#if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET && \
+    (!defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     !defined(RMG_DIAG_FOPS_READBACK_ONLY) || \
+     !RMG_DIAG_FOPS_READBACK_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
+     !defined(RMG_DIAG_UCLAMP_NICE_STEP) || \
+     !RMG_DIAG_UCLAMP_NICE_STEP)
+#error "PI-owner target requires the guarded one-attempt nice-step diagnostic"
+#endif
 #if defined(RMG_DIAG_CONTROLLED_MM) && RMG_DIAG_CONTROLLED_MM && \
     (!defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
 #error "controlled-mm-only diagnostic requires durable checkpoints"
@@ -459,6 +471,7 @@ extern atomic_int waiter_ready;
 extern atomic_int waiter_waiting;
 extern atomic_int owner_started;
 extern atomic_int owner_chain_done;
+extern atomic_int pi_owner_tid;
 extern atomic_int route_done;
 extern atomic_int waiter_tid;
 extern atomic_int punch_consume_go;

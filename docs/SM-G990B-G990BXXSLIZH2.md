@@ -6031,12 +6031,13 @@ The source guard stopped before the exploit route; no kernel modification,
 flash, or reboot occurred. All temporary load workers were stopped and
 verified absent.
 
-The evidence indicates that the `0xff` placement window closed between the
-host confirmation and the diagnostic’s actual affinity check. The next
-placement experiment should keep the bounded load active until the
-`RMG_COW_CPU_PREFLIGHT` record is observed. After the run, RMG offered a
-one-minute wait before retry and marked immediate retry “Not recommended”;
-no second run was launched.
+This was a valid miss: the bounded load opened a transient `0xff` window, but
+the RMG supervisor and Shizuku parent had both returned to `0xbf` when the
+payload checked its affinity. The first follow-up retry did not test CPU
+placement under load. RMG logged that retry at 18:17:08–18:17:11 +01:00, while
+the delayed worker script did not begin until 18:17:58 +01:00. Its result
+therefore remains an unloaded preflight failure. A later run, described
+below, kept the load active before and throughout payload invocation.
 
 Evidence:
 
@@ -6052,3 +6053,444 @@ Evidence:
   (SHA-256 `0854D4C3F0A53AF2D3B659F7148A872FB2A2994E58837DFB36B33765067FB00C`).
 
 No core_ctl policy or kernel state was changed.
+
+#### Guarded CPU preflight passes with load through invocation
+
+The follow-up used the same local parent-affinity-only payload and kept its
+CPU 6/7 preflight guard enabled. Before tapping **Retry now**, three general
+`/system/bin/yes` workers and one worker pinned to CPU 7 were started. Across
+all 60 runner samples (18:23:27–18:24:06 +01:00), Shizuku PID 13005 reported
+mask `0xff`, and CPUs 4, 6, and 7 were not WALT-isolated. The RMG attempt ran
+at 18:23:50.984–18:23:53.647 +01:00, while this load was active.
+
+The payload observed `0xff` for both the RMG supervisor and Shizuku parent;
+its inherited and allowed masks were also `0xff`. The CPU 6 waiter pin, CPU 7
+consumer pin, and CPU 0 observer pin all verified. The final preflight record
+reported `cpu6=1`, `cpu7=1`, `observer_cpu=1`, `strict_roles=1`,
+`strict_pin_tests=1`, and restored the original `0xff` mask. This confirms
+that sustaining the WALT availability window through the actual invocation
+removes the earlier CPU 6 placement failure.
+
+The compile-time `RMG_DIAG_COW_PARENT_AFFINITY_ONLY=1` guard then stopped the
+payload with status 42 before the exploit route, as designed. RMG showed
+wrapper code 255 at “Running kernel exploit”; the KernelSU driver stage was
+not reached and `/dev/ksu` remained absent. The runner ended after the
+diagnostic and all four temporary workers were verified stopped. No reboot,
+flash, or kernel-state change occurred. This result establishes only that
+the CPU placement preflight passes under sustained load; it does not establish
+that the exploit route or KernelSU driver works.
+
+Evidence:
+
+- `build/parent-affinity-walt-snapshot-20261128/parent-affinity-load-run-20261128.log`
+  (SHA-256 `32AAE042ABFCBEC14509B4D4F0FD24580B2142948C209914D68BDC7246E28A1E`).
+- `build/parent-affinity-walt-snapshot-20261128/retry-result-load-run-20261128.xml`
+  (SHA-256 `4DD74D2A85DCDAFDE1FA57D0C40B4BDBEFEE4F7BDE9BF1DEDE5BA3C4E7A80F6E`).
+- `build/parent-affinity-walt-snapshot-20261128/rmg-run-events-load-run-20261128.txt`
+  (SHA-256 `3465E432365D7D82DF458D9C57F6A104E7604B3EA7E225AC573FF4AEBDFF5AEA`).
+
+The next build retained `RMG_DIAG_COW_ONLY=1` and
+`RMG_DIAG_COW_REQUIRE_CPUS_67=1` but removed the parent-affinity-only stop.
+It still could freeze or reboot the phone, but could not establish `/dev/ksu`.
+That run and two guarded PI/uclamp comparisons follow.
+
+### 2026-11-28 COW-only waiter-block recreation with matched CPU roles
+
+The one-attempt COW-only candidate was built from the current `r9q-G990BXXSLIZH2`
+source using NDK `27.1.12297006` / Android API 30. Its assignments were waiter
+CPU0, consumer CPU5, mprotect helper CPU4, and passive observer CPU1. It kept
+the strict CPU placement guard, required CPUs 6 and 7 to be available, used a
+512-MiB COW region, and set a 75-us mprotect delay. `RMG_DIAG_COW_ONLY=1`
+forced `route_signal=0` before CFI, physical read/write, root, or KernelSU.
+The artifact is
+`build/cow-blocked-waiter-compare-20261128/rmg-cow-blocked-waiter-cpu05-compare-20261128.so`
+(174,776 bytes; SHA-256
+`CF8515DB94854EB0D6605BC4E8BD718DD2C0CC09535812DE7CCAFFC87F09697B`). The
+build-flags file has SHA-256
+`C904390AD8ABC68D5EAA8E791495BAA79AEDC6E56AF9FB4C1123562F139A3EA5`.
+
+The helper requested three general `/system/bin/yes` workers and a fourth via
+`taskset 80 /system/bin/yes`. Its 234 half-second samples show Shizuku PID
+13005 at affinity mask `0xff`; CPUs 4, 6, and 7 remained WALT-unisolated.
+However, that helper did not record worker PIDs, per-worker masks, or their
+processor samples, so it does not establish that four processes were active or
+that one was pinned to CPU7. A later retry of the same taskset command failed
+with `EINVAL` under a parent mask of `0x6f`; treat the earlier CPU7 worker as
+unverified. The payload's strict preflight independently reported inherited
+and allowed masks `0xff`, `cpu6=1`, `cpu7=1`, `observer_cpu=1`, successful
+strict role/pin checks, and restored mask `0xff`. The exact RMG role pins were
+verified at runtime.
+
+The waiter (TID 10324) was observed in state `68` (`D`) at poll 24 while the
+gate and pselect were active, then back in state `82` (`R`) by poll 48. The
+live first-D wait-channel capture reported `do_page_fault`. This recreates the
+earlier blocked-waiter observation with the same CPU0/5/4/1 role layout. The
+separate mprotect-helper monitor also sampled state `D` at poll 49, but its
+wait channel was `0`; this is not the waiter's `do_page_fault` observation.
+
+The overlay returned `109` in 805 us with `blocked=1` and `overlay=1`. The COW
+mapping changed from file-backed to anonymous and smaps increased from 0 to
+4 KiB anonymous memory. The diagnostic reported `calls=0 success=0` for the
+readiness walk because the COW-only monitor deliberately skips the
+`sched_setattr` trigger; this is an explicit guard in
+`src/targets/r9q-G990BXXSLIZH2/port/fops.c`, not a failed scheduler call.
+The full 16-MiB canary scan found no changed chunks. The expected COW-only stop
+was reported as CFI step 33; CFI itself was not run. RMG returned wrapper code
+255 at “Running kernel exploit.” `/dev/ksu` remained absent.
+
+Evidence: final RMG XML SHA-256
+`949098265A23704D4A710D7976758A1D21038EDE9ED0632B4BD528DC30ED961F`, load
+log SHA-256 `35D38CBD744E4A713101559F8D9D07782CC1FF408041CAD6E66BA4913A91428E`,
+and RMG event log SHA-256
+`7CD45AD5AFECB104F31D1FF547DA55FA902632FF608AA0D679018BDD5D880E33`.
+
+### 2026-11-28 guarded PI/uclamp replay under sustained CPU availability
+
+Because COW-only mode cannot execute the trigger, a separate one-attempt
+`PI_PROBE_ONLY` / `UCLAMP_TRIGGER_ONLY` build used the same CPU0/5/4/1 roles,
+passive observer, helper-state trace, durable logging, and 512-MiB region. It
+stopped before CFI, physical read/write, and root. The build is
+`build/pi-uclamp-trigger-cpu05-replay-20261128/rmg-pi-uclamp-trigger-cpu05-replay-20261128.so`
+(156,976 bytes; SHA-256
+`7352F3548647F9A96332130FFE868D42DBEC38F34EE122CD0FF9E9A4D1BE06A8`); its
+build-flags file SHA-256 is
+`0999A09C8D845C55273D65CDC5412750CBFF155631EB65ADCEBDEFC63F6BC806`.
+
+The load remained active for all 252 samples with mask `0xff` and CPUs 4, 6,
+and 7 unisolated. The waiter reached state `D` at poll 38 with the gate open,
+and the guarded uclamp `sched_setattr` ran once successfully in 22 us. It
+preserved policy and nice (`0`, `0 -> 0`) while setting clamp flags from `0`
+to `96` with util range `0/1024`. Pselect returned `118` in 825 us; the
+readiness walk reported one successful call and 22 us.
+
+Without send tracing, the canary reader returned 16,420,480 of 16,777,216
+bytes: 501/512 order-3 chunks, with 3,712 bytes trailing. It found no changed
+chunks, so the negative scan was incomplete and no fops readback was allowed.
+Step 42 is this build's deliberate stop-before-CFI marker, not a CFI result.
+The RMG wrapper returned 255; no KernelSU driver load was attempted and
+`/dev/ksu` remained absent.
+
+Evidence: final RMG XML SHA-256
+`75EE54F1D7ED234F5C876FFB826D16EFECCFDE5611DB928233CDFE2434FE8AD8`, load
+log SHA-256 `8A49D361DA15BB273732D5EA1F434680B3040F44F23BDA73186F4A4399861D48`,
+and RMG event log SHA-256
+`8A2EC29E65F22EDFF71C31034AF1B63AF55AA85B6FB5FA1DBDEF106DD1CE801D`.
+
+### 2026-11-28 send-trace uclamp replay: full scan, no mutation
+
+The follow-up added `RMG_DIAG_COW_SEND_TRACE=1` to the same guarded PI/uclamp
+profile and retained explicit waiter CPU0, consumer CPU5, helper CPU4, observer
+CPU1, one attempt, and the stop before CFI, physical read/write, and root.
+The artifact is
+`build/pi-uclamp-sendtrace-cpu05-20261128/rmg-pi-uclamp-sendtrace-cpu05-20261128.so`
+(157,848 bytes; SHA-256
+`925A394BC27705C1570778CEF497E4A029FD7764DFD7645F36B941FB47784AA5`); the
+build-flags file SHA-256 is
+`93BD7385967F89716C9C9663B9B7F8B0E8D34D7544600351D8C99433CA19D0D3`.
+
+The same load helper ran for all 242 samples with Shizuku mask `0xff` and CPUs
+4, 6, and 7 unisolated. Its log again does not record worker PIDs or effective
+worker affinity, so it cannot verify the requested fourth CPU7 worker. The
+order-3 seed completed 128/128 sends. The reclaim stream
+completed 256/256 full 65,536-byte sends (16,777,216 bytes total); the requested
+16-MiB send buffer was accepted and the kernel reported 32 MiB actual. This
+resolves the previous short-stream uncertainty for this run.
+
+The waiter was in state `D` at poll 14 with pselect active. The uclamp
+`sched_setattr` succeeded once in 20 us with the same policy/nice and clamp
+flags `0 -> 96`. Pselect returned `112` in 877 us; the readiness walk reported
+one successful call in 20 us. The canary scan covered all 16 MiB and all
+512/512 order-3 chunks, finding `changed_chunks=0`, `lock_a=0`, `lock_b=0`,
+`task_pi=0`, and `mutated=0`. With a complete scan, this is a confirmed
+negative result for the current canary fields, not a short-read ambiguity.
+The fops readback gate therefore remained closed. Step 42 again denotes the
+guarded stop before CFI; it is not a measured CFI failure. The driver stage
+was not reached and `/dev/ksu` remained absent.
+
+The phone stayed booted on kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`, power saving off, at 100% battery
+(28.0 C immediately after stopping the load). Shizuku remained running and
+all load workers were stopped. No reboot or flash occurred.
+
+Evidence: final RMG XML SHA-256
+`90E1607613DF336F702FDD5ABA42D45EFB9B343A6EDDBE20EBBD9E66F638663D`, load
+log SHA-256 `A58CA4EABACE90F93E8DE9E9BD3F13A36C57C4420341CE5574921BDFD73D4C7A`,
+and RMG event log SHA-256
+`517B860DBBD27F10741B9DF966026192331E7F185140A4F357212A43E16C70CB`.
+
+#### Comparison and next diagnostic
+
+The CPU roles now match the earlier blocked-waiter run, and the waiter reaches
+`D` in both current guarded profiles. The send-trace build proves that
+successful placement, a live `do_page_fault` wait-channel observation, a
+successful uclamp scheduler call, a successful readiness walk, and a full
+reclaim scan still do not produce any of the canary's expected lock or PI-tree
+changes. This moves the remaining question beyond CPU placement and reclaim
+length. The next step is a read-only source audit of the canary's expected
+field offsets and the `sched_setattr`/PI-tree path against the matching Samsung
+kernel source, before changing trigger timing or building another payload.
+
+These results do not show a KernelSU driver failure: none of the three runs
+reached the driver-load stage. Keep the one-attempt and pre-CFI,
+physical-read/write-disabled, and root-disabled guards in any later diagnostic.
+
+### 2026-11-28 owner-thread state control and delayed reboot
+
+The preceding owner-target build's D-only monitor again missed the scheduler
+trigger: it sampled state `S` for 95 polls while the pselect gate was open. I
+built a guarded control that targeted the payload's `owner_thread()` TID and
+accepted either `S` or `D` only during the active pselect window. It retained
+one outer attempt, PI-probe/uclamp-trigger/FOPS-readback-only guards, durable
+logging, the 512-MiB COW region, a `+1` nice step, and the stop before CFI,
+physical read/write, and root. The AArch64 artifact is
+`build/pi-owner-target-sleepstate-20261128/rmg-pi-owner-target-sleepstate-20261128.so`
+(159,128 bytes; SHA-256
+`FA1C5B6C2C18D669A2BB7062253245069C440F723E937D2FC0EE7E4AB7B515CC`); the
+build-flags file SHA-256 is
+`84F859F1C9429C2966F09A60D9063B76262BD27CD3237E7387B44AAF9E893459`.
+The imported app-private payload hash matched. RMG confirmed Shizuku was
+running and granted, the phone was on the expected firmware, and low-power
+mode was off.
+
+This run confirms the thread distinction in `main.c`. The pselect waiter
+(`waiter_thread()`, TID 32129) owns `f_pi_chain` and is the task passed to
+`FUTEX_WAIT_REQUEUE_PI`. The separate `owner_thread()` (TID 32130) owns
+`f_pi_target` and then blocks trying to lock `f_pi_chain`. The new control
+monitored the latter. During the pselect window its state was `S`, and its
+wait channel was `rt_mutex_wait_proxy_lock`; it remained in `S` across the
+82-us live wait-channel sample. The guarded `sched_setattr` on that thread
+returned successfully in 24 us and changed its nice value from `0` to `1`
+while setting uclamp flags `0 -> 96`. This demonstrates a live PI-futex wait
+on the owner thread, but it does not test the stale `pi_blocked_on` left on
+the separate requeue waiter.
+
+The intended RMG role placement matched the earlier blocked-waiter run:
+waiter CPU0, uclamp consumer CPU5, mprotect helper CPU4, and passive monitor
+CPU1. The external load differed. Three unpinned workers were recorded across
+180 half-second samples with allowed CPU list `0-7`; worker 1 ran on CPUs 4/5/6/7
+for 54/42/38/46 samples, worker 2 for 27/15/4/134, and worker 3 for 50/80/50.
+Shizuku remained at mask `0xff`; CPUs 4, 6, and 7 were online and not
+isolated. The helper no longer attempted a pinned CPU7 worker because the
+earlier launch command had failed affinity verification. Thus the RMG role
+placement is comparable, while the helper load is not proven identical.
+
+Compared with the preceding COW-only run, the pselect waiter there was in
+state `D` at poll 24 with `wchan=do_page_fault`, then back in `R` by poll 48.
+That pselect lasted 805 us and its mmap locker took 1,411 us. The current
+owner-thread control sampled `S` at poll 5, pselect lasted 699 us, and the
+mmap locker took 1,445 us. This build did not include the prior 75-us mprotect
+delay, and its external worker affinity differed, so these timing deltas do
+not isolate CPU placement or the target thread as a single variable.
+
+The COW page changed from file-backed to anonymous and smaps recorded 4 KiB
+anonymous/private-dirty memory. The 16-MiB canary scan completed 512/512
+chunks and found `changed_chunks=0`, `lock_a=0`, `lock_b=0`, `task_pi=0`, and
+`mutated=0`. The overlay returned `97`, pselect took 699 us, the route reported
+`blocked=1` and `overlay=1`, and the guarded CFI stop was step 42. RMG returned
+wrapper code 255; no CFI write, physical read/write, root, or KernelSU driver
+load was logged. `/dev/ksu` and `/proc/ksu` were absent.
+
+The phone initially remained booted after the RMG failure screen, and the
+load workers were stopped. A later ADB reconnect showed that it had rebooted;
+`sys.boot.reason` and `ro.boot.bootreason` both reported
+`kernel_panic,cfi_faihard_(warmet:_0x2754010004060008)`. `/sys/fs/pstore` was
+not readable from the available shell, and the reboot reason alone does not
+identify which event caused the panic. The payload log still records the
+stop-before-CFI marker, so the relationship is unresolved. After reboot the
+firmware was unchanged, boot completed, Shizuku restarted, low-power mode was
+off, battery was 100% at 23.1 C, and `/dev/ksu` remained absent.
+
+This result corrects the target hypothesis: the observed `rt_mutex_wait_proxy_lock`
+belongs to `owner_thread()` waiting on `f_pi_chain`; the vulnerable
+`FUTEX_WAIT_REQUEUE_PI` task is `waiter_thread()`. Do not treat the owner-thread
+control as evidence that the stale-pointer trigger ran. The next investigation
+is read-only: trace the matching `futex_requeue()` rollback's `waiter->task`
+against `waiter_tid`, explain the reported panic marker, and review the full
+canary offsets. Do not start another phone attempt until the reboot evidence
+has been assessed.
+
+Evidence: final RMG XML SHA-256
+`C7AB6F5A6AADF7DBFE39B86756E5E2C1DCF04327373CDBE278DDFAD4BE432F34`, durable
+checkpoint SHA-256
+`06ACD85040801AE8C95409C00DB869F060339FFDD31385BA199A78BAF7515F34`, and
+load log SHA-256
+`CFE7A642CD5B9280E64DA0AAD9104A7E94D714A09B28A15C4814FB3C5AC071FF`.
+
+#### Post-reboot bug report: confirmed CFI panic, cause unresolved
+
+The read-only Android bug report captured the previous boot's last-kmsg. Its
+`FS/log/dumpstate_latest_lastkmsg.log.gz` member contains a nested archive;
+`dumpstate_lastkmsg.lst` confirms the same kernel and fingerprint and records
+`Kernel panic - not syncing: CFI failure (target: 0x2754010004060008)` at
+kernel monotonic time `26069.522450`. The current task was `NetworkService`
+(PID 14311) on CPU 2. The call trace includes
+`__ubsan_handle_cfi_check_fail_abort`, `perf_proc_update_handler`,
+`__cfi_check`, `do_vfs_ioctl`, and `__arm64_sys_ioctl`. Samsung's panic
+handler saved the context and triggered the Qualcomm apps-watchdog reset.
+
+The owner-thread diagnostic's last durable payload event was
+`pi-futex-owner-return` at monotonic time `25618.094`; the CFI panic appears
+about 451.4 seconds later. This is a real temporal correlation, but not proof
+that the diagnostic caused the panic: the CFI fault arose later in a different
+process during an ioctl, and the available Samsung source archive does not
+contain `perf_proc_update_handler`, `__cfi_check`, or the vendor CFI handler
+needed to map the reported target. The same report's reset history also lists
+earlier kernel-panic resets, including 2026-11-28 19:29; those records do not
+show whether those events were related to earlier RMG attempts.
+
+The saved durable checkpoint does not record this run's
+`CMP_REQUEUE_PI` return value, and the captured app/logcat files predate this
+run. Therefore this run's exact requeue rollback result is unverified even
+though the source calls `FUTEX_CMP_REQUEUE_PI`. The matching kernel source
+does show that the requeue path passes `this->task` into
+`rt_mutex_start_proxy_lock()`, whose failure cleanup calls `remove_waiter()`;
+that cleanup clears `current->pi_blocked_on`. This supports the stale-waiter
+source hypothesis, but does not link this separate CFI panic to it.
+
+After the bug report, the phone remained booted (`sys.boot_completed=1`,
+uptime 1236 seconds at the last check). The boot-reason property still reports
+the prior CFI panic, and `/dev/ksu` and `/proc/ksu` remain absent. At that
+point, a corrected one-attempt waiter-target candidate was present in
+Downloads but had not yet been imported or run (SHA-256
+`3FA70F98143C2A628D3D479E699839C836C0E8EB3B2F8B3AF491DA41B18BF1C7`). It was
+later superseded by the logged waiter-target build documented below.
+
+Evidence: `build/pi-owner-target-sleepstate-20261128/phone-bugreport-after-reboot.zip`
+(SHA-256
+`AB97CC6104DF61919A130F9D5DBEDD141B53DF32C8A9F3444826250F79DBD07D`), nested
+member `FS/log/dumpstate_latest_lastkmsg.log.gz` / `dumpstate_lastkmsg.lst`.
+
+#### Corrected waiter-target result: requeue error logged, scheduler trigger missed
+
+The next one-attempt build corrected the monitor target to `waiter_thread()`
+and added a durable checkpoint for the `FUTEX_CMP_REQUEUE_PI` result after
+the signal was sent. It retained the PI-probe, uclamp-trigger-only, and
+FOPS-readback-only guards; the passive COW observer; a 512-MiB observation
+region; waiter CPU 0, consumer CPU 5, helper CPU 4, and observer CPU 1; and the
+one-unit nice step. This build did not include the 75-microsecond mprotect
+delay used by the earlier COW-only blocked-waiter run. The single outer
+attempt remains guarded from CFI, physical read/write, and root stages.
+
+The 160,232-byte AArch64 artifact is
+`build/pi-waiter-nice-step-logged-20261128/rmg-pi-waiter-nice-step-logged-20261128.so`
+(SHA-256
+`B2376E029DB9BAC5A1730972FE5FC305D47802AD7666FECF2DCD1E6C776DEBD6`). RMG
+imported and ran that local payload once (`exploit attempt=1/1`). The durable
+checkpoint records `FUTEX_CMP_REQUEUE_PI` returning `-1` with `errno=35`
+(`EDEADLK`) for `waiter_thread()` TID 32729; `SIGUSR1` to that waiter returned
+0. This confirms the observed syscall result and signal delivery. Together
+with the source review of the `futex_requeue()` error cleanup, it is
+consistent with the rollback path under investigation, but the return value
+alone does not expose `task->pi_blocked_on` after cleanup.
+
+The correct waiter was sampled in state `R` on poll 1 before the gate and in
+state `R` on poll 8 while pselect was active. It remained `R` in the passive
+observer's 139 polls (`blocked_samples=0`). By contrast, the separate
+mprotect-helper thread (TID 32733) was sampled in `D` at poll 138; that is not
+the PI waiter. The one-shot scheduler trigger did not fire
+(`readiness-sched-summary=0/0`, `uclamp-trigger-canary=0/0`). Pselect took
+2,065 microseconds and the mmap locker took 3,998 microseconds. The COW
+mapping changed from file-backed to anonymous with 4 KiB private-dirty
+accounting. The full 16-MiB canary scan examined 512/512 chunks and found no
+changed chunks; `lock_a`, `lock_b`, `task_pi`, and `mutated` were all zero.
+The guarded path stopped at step 42 before CFI. RMG returned wrapper code
+255; no CFI, physical read/write, root, or KernelSU driver load occurred.
+
+This differs from the earlier `cow-blocked-waiter-compare-20261128`
+COW-only run: that run sampled the waiter in `D` at poll 24 with
+`wchan=do_page_fault`, then back in `R` by poll 48; its pselect and mmap-lock
+intervals were 805 and 1,411 microseconds. That run used the 75-microsecond
+mprotect delay; the present PI-trigger run did not. The timing and waiter
+state differ, but these runs do not establish that the delay alone caused the
+earlier `D` sample.
+
+The phone stayed on the same boot through more than 457 seconds after the
+latest durable `pi-futex-owner-return` event; no new reboot occurred during
+that interval. At the last check, `sys.boot_completed=1`, uptime was 2,789.68
+seconds, the fingerprint and kernel still matched, and `/dev/ksu` and
+`/proc/ksu` were absent. The boot-reason property still contains the earlier
+CFI-panic reason; it does not indicate a new panic from this run.
+
+The bounded-delay comparison was then built and run once; its result and the
+CPU-mask comparison are recorded below. The diagnostic remains one-shot and
+must stop before CFI, physical read/write, and root.
+
+Evidence hashes: `build/pi-waiter-nice-step-logged-20261128/`
+`rmg-pi-waiter-nice-step-logged-ui-log.txt` (SHA-256
+`CDDFA01245235D8B9764A3C5E679DA5F9F87F9B033E74FE843D9A5CC339455CB`),
+`rmg-pi-waiter-nice-step-logged-checkpoint.log` (SHA-256
+`7701E4C6154A6EDCF50F6194E73D57F4E0FDFD336A6AAF18814D8CE34F97C995`), and
+`build-flags.txt`.
+
+#### 75-microsecond PI waiter-target comparison: waiter still runnable
+
+To compare against the earlier blocked-waiter trace, the mprotect-delay
+compile guard was narrowed to allow a delay in either a COW-only build or a
+fully guarded PI/uclamp diagnostic. In the PI case it additionally requires
+`COW_TRACE`, the passive COW observer, `PI_PROBE_ONLY`,
+`UCLAMP_TRIGGER_ONLY`, `FOPS_READBACK_ONLY`, and durable logging. The existing
+one-second upper bound remains. No route, CFI, physical read/write, or root
+code path was enabled by this compile-guard change.
+
+The resulting 160,328-byte AArch64 artifact is
+`build/pi-waiter-nice-step-logged-delay75-20261128/rmg-pi-waiter-nice-step-logged-delay75-20261128.so`
+(SHA-256
+`2B7B38F2FF3D9C211944522D79706B08B53E6594AF95198D5BFA4893E4DCA5E5`). It was
+built with NDK 27.1.12297006 and Android API 30. The payload was imported into
+RMG and run once. The preflight recorded battery saver off and Shizuku PID
+13710 with effective mask `0x3f`, so the assigned waiter CPU 0, observer CPU
+1, helper CPU 4, and consumer CPU 5 were available. The staged Downloads file
+matched the local build hash, and RMG Settings showed the imported filename.
+
+This run again recorded `FUTEX_CMP_REQUEUE_PI=-1/EDEADLK` and successful
+`SIGUSR1` delivery to waiter TID 24531. The waiter was `R` at poll 1 before
+the gate and `R` at poll 8 while pselect was active; the passive observer
+recorded `blocked_samples=0` for the waiter. The separate mprotect helper
+(TID 24535) was sampled in `D` at poll 149, so the monitor observed a blocked
+helper but not the target waiter. The one-shot scheduler trigger remained
+`0/0`. Pselect took 2,148 microseconds and the mmap locker 3,912 microseconds.
+The 16-MiB canary scan covered 512/512 chunks and found no changes; `lock_a`,
+`lock_b`, `task_pi`, and `mutated` were zero. The route stopped at guarded
+step 42. RMG returned wrapper code 255; no CFI, physical read/write, root, or
+KernelSU driver load occurred.
+
+Adding the 75-microsecond delay did not reproduce the waiter `D` sample. CPU
+availability differed from the earlier COW-only run that did observe it.
+That run's payload reported allowed mask `0xff`; its background monitor
+repeatedly reported CPUs 4, 6, and 7 as not isolated. Its build also required
+CPUs 6 and 7 and placed a worker on CPU 7. The new PI run started with Shizuku
+mask `0x3f`, which excludes CPUs 6 and 7, and did not run that CPU-7 worker.
+After the PI run, Shizuku's mask changed to `0x5f`, then to `0x3f` and
+`0x6f`. The latest WALT snapshot showed CPUs 4 and 7 isolated. The configured
+waiter/observer/helper/consumer cores were the same as the earlier
+blocked-waiter build, but the inherited CPU mask and background placement
+were not. This is a material confounder; the timing difference cannot be
+attributed to the mprotect delay alone.
+
+The phone remained on the same boot for more than 829 seconds after the
+latest durable `pi-futex-owner-return` event; no new reboot occurred during
+the delayed-reboot window. At the latest check, `sys.boot_completed=1`, uptime
+was 4,488.30 seconds, battery saver was off, and `/dev/ksu` and `/proc/ksu`
+were absent. The boot-reason property still reports the earlier CFI panic.
+Read-only Shizuku affinity snapshots changed from `0x5f` at uptime 4,063.52,
+to `0x3f` at 4,200.64, then to `0x6f` at 4,353.28. The latest WALT snapshot
+reported CPU 4 and CPU 7 isolated; the current `0x6f` mask excludes both,
+including the configured helper core 4 and the earlier CPU-7 worker core.
+Six additional half-second affinity reads at uptime 4,488.30 remained `0x6f`.
+The earlier blocked-waiter run had mask `0xff` with CPUs 4, 6, and 7 not
+isolated. No post-run snapshot matched that state. Before another attempt,
+wait for a read-only Shizuku/WALT preflight to match the required role cores
+and CPU-7 availability; stop if any required core is excluded. Only then
+would another one-shot comparison add value.
+
+Evidence is under `build/pi-waiter-nice-step-logged-delay75-20261128/`:
+`device-preflight.txt` (SHA-256
+`0F1C74BABCD512AFCDE305A8F17940AB2CDF88F90AA72E76B8D6670C6C68DEF5`),
+`rmg-ui-log-extracted.txt` (SHA-256
+`0B4FC931795D687E86550F7080DB7B0CDA634CDD974F1FF30C326D154C5ABA51`),
+`rmg-checkpoint.log` (SHA-256
+`4AC597D1AE772712C247DD06A0FDE2C0AFC1E11748B07DA7E8B121CF2244962D`),
+`result-screen.png` (SHA-256
+`9150DB64BFD48D58A64F8B3C8DF061BAAF86A56E1C0B7C130928D09F2EA9085`), and
+`device-post-run.txt` (SHA-256
+`9E8CC8C1A7E1FE169CA5BE2E8DCAC24ADB3B9E3D695B9CFEABF9243EE252440A`).
