@@ -7137,6 +7137,35 @@ skipped the scheduler call. The run confirms the seeded fields at the blocked
 checkpoint, but supplies no evidence about either scheduler gate or the PI
 walk. It did not reboot the phone or attempt CFI, physical read/write, or root.
 
-The next analysis should classify the existing guarded uclamp/PI-probe logs
-against these gates, separating syscall success from evidence of a waiter
-chain mutation. No new device attempt is implied by this source trace.
+### Classification of guarded PI/uclamp traces (2026-11-29)
+
+The 2026-11-28 `uclamp-memorytrace` record is the strongest waiter-targeted
+trigger evidence. At poll 32 the target was in state `68` (`D`), the trigger
+gate and pselect were active, and the monitor's post-sample recheck remained
+active. The uclamp trace records policy `0`, nice `0 -> 0`, flags `0 -> 96`,
+util-clamp values `0/1024`, a successful setter return (`0/0`), and a 19-us
+call. In this trace, `runnable=1` is a latched observation that the monitor
+had seen the waiter runnable after the gate opened; it does not mean the
+waiter was runnable at the setter. The source enters the PI adjustment path
+for this successful same-policy request with util-clamp flags, so
+`rt_mutex_adjust_pi()` was invoked. The trace cannot say whether that function
+returned because the blocked-on pointer was null or the priorities compared
+equal, or whether it entered the chain walk. The canary reported zero changed
+chunks, and the compile-time guard stopped before CFI.
+
+Other records do not close that gap. The 2026-11-24 `pi-chain-trigger-only`
+checkpoint ends at `sched-uclamp-setattr-enter`; it has no setter-return or
+post-call canary record. The phone later reported a watchdog boot reason, but
+the saved log does not identify what happened inside the call. The 2026-11-25
+deferred-log run reports aggregate `calls=1 success=1 walk_us=34` counters,
+but has no per-call uclamp attribute trace; its `w3=...0078` value remains the
+partial stack/result-word signature described above, not proof of a PI-tree
+mutation. The 2026-11-28 waiter nice-step runs observed no blocked waiter and
+recorded zero calls, so the proposed priority change was never applied. The
+separate owner-target run did successfully change a different thread while it
+slept in `S`; that control does not test the requeue waiter's stale chain.
+
+The existing evidence therefore confirms one successful uclamp-triggered
+call on the blocked waiter and invocation of the kernel PI-adjustment hook,
+but does not establish entry into or completion of `rt_mutex_adjust_prio_chain()`.
+No new device attempt was made during this log review.
