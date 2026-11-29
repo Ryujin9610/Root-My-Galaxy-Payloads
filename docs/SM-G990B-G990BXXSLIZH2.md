@@ -7772,3 +7772,63 @@ and the post-run handset state is
 `build/cow-dynamic-big-role-trace-20261129/device-after-run.txt` (317
 bytes; SHA-256
 `7EDB3BB54CFEBF21D28E7BDBB2AF7B672AEBE59AF2E6367CAF8635223003BD32`).
+
+#### Samsung WALT CPU-isolation explains the affinity mismatch (2026-11-29)
+
+The downloaded source package identifies the SLIZH2 source as an update to the
+G990BXXUGIYJ1 base source. The `vendor/r9q_eur_openx_defconfig` enables
+`CONFIG_SCHED_WALT=y`. In that source, `fs/proc/array.c` prints
+`task->cpus_ptr` for `Cpus_allowed`, while
+`kernel/sched/core.c` implements `sched_getaffinity()` by
+intersecting the task mask with active CPUs and, for userspace tasks under WALT,
+subtracting `cpu_isolated_mask`. `taskset -p` uses that
+scheduler affinity interface. These two readings therefore are not equivalent
+on this kernel.
+
+The WALT core-control source confirms that an isolated CPU can remain online:
+its active-CPU count includes CPUs that are online and not isolated, and
+`core_ctl/global_state` reports the `cpu_isolated()` state.
+Core control also calls `sched_isolate_cpu()` when it isolates a CPU.
+This explains why the generic online and cpuset lists can still contain every
+CPU while the scheduler-visible userspace mask excludes some CPUs.
+
+A read-only handset snapshot on 2026-11-29 showed:
+
+- `/sys/devices/system/cpu/online`: `0-7`
+- Shizuku shell `/proc/<pid>/status`:
+  `Cpus_allowed=ff`, `Cpus_allowed_list=0-7`
+- The same shell's `taskset -p`: affinity mask `5f` (CPUs 0-4 and 6)
+- `core_ctl/global_state`: CPU 5 and CPU 7 online but `Isolated: 1`;
+  CPUs 4 and 6 not isolated. CPU 4's cluster had two active CPUs and needed
+  two; CPU 7's enabled cluster had zero active CPUs and needed zero. CPU 0's
+  separate cluster had `enable=0`.
+- `/sys/devices/system/cpu/isolated` was empty; it did not reflect the WALT
+  isolation state reported by `core_ctl/global_state`.
+
+The current `0x5f` mask is exactly `0xff` with isolated CPUs 5 and 7 removed.
+The earlier payload preflight observed `0x6f` (CPUs 0-3, 5, 6), which also
+excluded CPU 7 but instead excluded CPU 4. Because the matching core-control
+snapshot was not captured at that earlier instant, the exact CPU 4/5
+transition then is not proven; the live data does establish that WALT
+isolation, rather than the `/proc` mask, is the relevant source of changing
+scheduler affinity.
+
+This resolves the apparent `Cpus_allowed=ff` versus `taskset=5f` discrepancy.
+The adaptive helper/consumer selector already reads `sched_getaffinity()`, so
+it is using the correct dynamic mask. The latest COW-only build also has a
+separate `RMG_DIAG_COW_REQUIRE_CPUS_67` preflight that insists CPUs 6 and 7
+both be scheduler-available. It stopped before the COW route because CPU 7
+was isolated. The build history shows that this CPU 6/7 guard began with fixed strict-COW
+roles: waiter CPU 6, consumer CPU 7, helper CPU 5, and observer CPU 0. The
+latest dynamic build overrides these to waiter CPU 0, observer CPU 1, and
+dynamically selected helper/consumer CPUs 5 and 6. Its exact-pin checks for
+all four roles passed, but the separate legacy guard still required CPU 7
+and stopped the run. With this build's flags, CPU 7 is no longer an assigned
+worker; the remaining CPU 7 references in the compiled path are the retained
+preflight and checkpoint. The guard explains the stop, but it no longer
+reflects the selected roles.
+
+The next source change should make this COW-only preflight validate the
+currently selected distinct role CPUs and their exact-pin checks, rather than
+requiring the historical CPU 6/7 pair. Keep the COW-only and strict-placement
+guards intact. No payload was run during this source and affinity review.
