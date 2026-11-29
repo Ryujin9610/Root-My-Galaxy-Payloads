@@ -7368,15 +7368,27 @@ not evidence that the CFI stage ran, because the COW-only guard disabled that
 stage. RMG ended with its generic code 255, and a read-only check afterward
 confirmed `/dev/ksu` was absent.
 
-Compared with the 28 November blocked-waiter capture, the displayed pselect
-and helper intervals were close: 766 versus 805 microseconds for pselect and
-1,373 versus 1,411 microseconds for the helper/lock interval. Matching the
-CPU profile and 75-microsecond delay therefore did not reproduce the waiter's
-transient `D` state. This run did reproduce the COW page transition, while
-showing that the mprotect-helper can block even when the waiter remains
-runnable. The next timing comparison should distinguish helper blocking from
-waiter blocking and align each state sample with the gate, pselect, and
-mprotect entry/return timestamps.
+The retained 28 November blocked-waiter trace confirms that the relevant CPU
+placement was the same in both runs: parent mask `0xff`, waiter CPU 0,
+consumer CPU 5, mprotect helper CPU 4, and observer CPU 1.
+
+| Capture | Waiter during gated pselect | Mprotect helper | Pselect | Helper interval |
+| --- | --- | --- | ---: | ---: |
+| 28 Nov blocked-waiter run | `D` at poll 24; `R` by poll 48; 24 blocked samples | `D` at poll 49 | 805 µs | 1,411 µs |
+| 29 Nov strict-affinity reproduction | `R` at poll 6; zero blocked samples | `D` at poll 52 | 766 µs | 1,373 µs |
+
+The lower-level mprotect timestamps are also close. The earlier run's two
+loop phases lasted 744 and 663 microseconds; this run's lasted 699 and 672
+microseconds. Thus, strict role placement and the configured delay were
+reproduced, and the main measured intervals differed by only 39 microseconds
+for pselect and 38 microseconds for the helper interval. Yet the waiter entered
+`D` only in the earlier capture. Both runs showed the COW page transition and
+both recorded a blocked mprotect-helper, so helper blocking alone does not
+explain the waiter event. The remaining difference is a brief scheduling
+outcome or another runtime condition not captured by affinity and aggregate
+durations. A useful next diagnostic would correlate each waiter and helper
+state sample with `sched_getcpu()`, the trigger gate, and the individual
+mprotect entry/return timestamps before changing the route.
 
 The complete local RMG trace is retained at
 `build/cow-only-affinity-repro-20261129/run-result-20261129.log` (29,489 bytes;
