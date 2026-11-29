@@ -7705,3 +7705,28 @@ guard and leave CFI, physical-RW, scheduler triggering, and root disabled
 until those records distinguish the failing call. This comparison identifies
 the PI-futex owner path as the immediate failure site but still does not
 identify what supplied the malformed waiter or load KernelSU.
+
+#### Runtime CPU-role selection for guarded COW diagnostics (2026-11-29)
+
+Added the opt-in `RMG_DIAG_COW_DYNAMIC_BIG_ROLES` build flag for the strict
+COW-only diagnostic profile. It inspects the effective CPU affinity at
+preflight, prefers the profile's configured helper/consumer pair, and then
+tries only the predefined distinct pairs using CPUs 4, 5, and 6. The selected
+pair is logged and each role is still pinned and verified before the route.
+If the profile has no available pair, preflight stops before entering the
+route.
+
+The existing fixed waiter/observer assignments and the explicit requirement
+that CPUs 6 and 7 be available remain in force. Dynamic selection does not
+relax those prerequisites or change the 75-us timing delay. The flag defaults
+to disabled, so other profiles retain their current behavior.
+
+Built but did not install or run the guarded payload. The build uses NDK
+r27c and the same 512-MiB COW, passive observer, per-sample trace, and PI
+futex call-trace settings as the prior diagnostic, with the dynamic-role flag
+enabled. The artifact is
+`build/cow-dynamic-big-role-trace-20261129/cve-2026-43499-app.so`
+(179,296 bytes; SHA-256
+`2C0B66935C5D986C0A6BE2D1F6B12E7BB0494E2410404E49312E993F0470AB04`).
+Compilation succeeded with only unused-function warnings from diagnostic
+build sections.

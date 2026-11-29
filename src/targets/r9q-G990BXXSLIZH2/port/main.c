@@ -29,7 +29,7 @@ atomic_int pipe_prepare_done;
 atomic_int consumer_nice_val;
 int memfd_leak;
 
-#if RMG_DIAG_PI_DYNAMIC_BIG_ROLES
+#if RMG_DIAG_DYNAMIC_BIG_ROLES
 int rmg_diag_pi_dynamic_helper_cpu = -1;
 int rmg_diag_pi_dynamic_consumer_cpu = -1;
 #endif
@@ -1515,6 +1515,50 @@ static void rmg_diag_log_process_context(void) {
 #endif
 }
 
+#if RMG_DIAG_COW_DYNAMIC_BIG_ROLES
+static int rmg_diag_cow_select_big_roles(const cpu_set_t *allowed,
+                                         int *helper_cpu,
+                                         int *consumer_cpu) {
+  const int role_pairs[][2] = {
+      {RMG_DIAG_COW_HELPER_CPU, RMG_DIAG_COW_CONSUMER_CPU},
+      {4, 6}, {5, 6}, {4, 5}, {6, 5}, {5, 4}, {6, 4},
+  };
+  for (size_t i = 0; i < sizeof(role_pairs) / sizeof(role_pairs[0]); i++) {
+    int helper = role_pairs[i][0];
+    int consumer = role_pairs[i][1];
+    if (helper < 0 || helper >= CPU_SETSIZE || consumer < 0 ||
+        consumer >= CPU_SETSIZE || helper == consumer ||
+        helper == RMG_DIAG_COW_WAITER_CPU ||
+        helper == RMG_DIAG_COW_OBSERVER_CPU ||
+        consumer == RMG_DIAG_COW_WAITER_CPU ||
+        consumer == RMG_DIAG_COW_OBSERVER_CPU ||
+        !CPU_ISSET(helper, allowed) || !CPU_ISSET(consumer, allowed))
+      continue;
+
+    __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, helper,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, consumer,
+                     __ATOMIC_RELEASE);
+    *helper_cpu = helper;
+    *consumer_cpu = consumer;
+    pr_info("RMG_COW_DYNAMIC_ROLE_SELECT helper=%d consumer=%d "
+            "allowed=%016llx valid=1\n", helper, consumer,
+            rmg_diag_affinity_mask64(allowed));
+    return 1;
+  }
+
+  __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, -1, __ATOMIC_RELEASE);
+  __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, -1,
+                   __ATOMIC_RELEASE);
+  *helper_cpu = -1;
+  *consumer_cpu = -1;
+  pr_warning("RMG_COW_DYNAMIC_ROLE_SELECT helper=-1 consumer=-1 "
+             "allowed=%016llx valid=0 need_two_allowed_cpus_from_4_6\n",
+             rmg_diag_affinity_mask64(allowed));
+  return 0;
+}
+#endif
+
 static int rmg_diag_cpu67_preflight(void) {
   rmg_diag_log_process_context();
 
@@ -1551,6 +1595,19 @@ static int rmg_diag_cpu67_preflight(void) {
       ? rmg_diag_affinity_mask64(&allowed) : 0;
   int cpu6_allowed = allowed_ret == 0 && CPU_ISSET(6, &allowed);
   int cpu7_allowed = allowed_ret == 0 && CPU_ISSET(7, &allowed);
+  int helper_cpu = RMG_DIAG_COW_HELPER_CPU;
+  int consumer_cpu = RMG_DIAG_COW_CONSUMER_CPU;
+  int big_roles_ready = 1;
+#if RMG_DIAG_COW_DYNAMIC_BIG_ROLES
+  if (allowed_ret == 0) {
+    big_roles_ready = rmg_diag_cow_select_big_roles(
+        &allowed, &helper_cpu, &consumer_cpu);
+  } else {
+    helper_cpu = -1;
+    consumer_cpu = -1;
+    big_roles_ready = 0;
+  }
+#endif
   int observer_cpu_available = 0;
   if (allowed_ret == 0) {
     for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
@@ -1560,19 +1617,19 @@ static int rmg_diag_cpu67_preflight(void) {
       }
     }
   }
-  int strict_roles_allowed = 1;
-  int strict_pin_tests = 1;
+  int strict_roles_allowed = big_roles_ready;
+  int strict_pin_tests = big_roles_ready;
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   const int role_cpus[] = {
       RMG_DIAG_COW_WAITER_CPU,
-      rmg_diag_pi_consumer_cpu(),
-      rmg_diag_pi_helper_cpu(),
+      consumer_cpu,
+      helper_cpu,
       RMG_DIAG_COW_OBSERVER_CPU};
   const char *const role_names[] = {
       "preflight_waiter", "preflight_consumer",
       "preflight_mprotect_helper", "preflight_observer"};
   for (size_t i = 0; i < sizeof(role_cpus) / sizeof(role_cpus[0]); i++) {
-    int role_allowed = allowed_ret == 0 &&
+    int role_allowed = allowed_ret == 0 && role_cpus[i] >= 0 &&
                        role_cpus[i] < CPU_SETSIZE &&
                        CPU_ISSET(role_cpus[i], &allowed);
     if (!role_allowed) {
