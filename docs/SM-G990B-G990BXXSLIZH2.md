@@ -6765,9 +6765,76 @@ It was compiled with NDK 27.1.12297006 for Android API 30. Ten compiler
 warnings were unused-function warnings in existing diagnostic or disabled-route
 helpers. The build flags are recorded in the adjacent `build-flags.txt` file.
 
-The candidate is staged on the phone and selected as RMG's local payload, but
-has not been run. It is configured for a single payload attempt and stops
+The candidate was staged on the phone and selected as RMG's local payload
+for the attempt below. It is configured for a single payload attempt and stops
 before CFI, physical read/write, root, and KernelSU loading. RMG's confirmation
 screen still describes the generic GitHub flow; the local-payload setting is
 selected, while RMG may still download and verify its KernelSU service as part
 of its wrapper.
+
+#### Pselect-first comparison run: PI-chain panic (2026-11-29)
+
+At 01:36 local, one RMG attempt was started with the local
+`rmg-pi-waiter-post-reclaim-pselect-first-20261129.so` payload selected. RMG
+reported the local payload and verified its KernelSU service. The durable log
+confirms `supervisor-ready a=1` and `child-entry a=1`; no second payload attempt
+was launched. CFI, physical read/write, root, and KernelSU loading were disabled
+in this candidate.
+
+The durable trace shows post-reclaim role refresh passed with helper CPU4 and
+consumer CPU5. `FUTEX_CMP_REQUEUE_PI` returned `-1`/`EDEADLK` (`errno=35`), then
+the readiness route began. COW setup completed for 512 MiB, and the readiness
+monitor, mprotect helper, and mmap locker reached their ready checkpoints. The
+last durable marker is `readiness-locker-ready` at monotonic time 9228.756.
+
+The handset's Samsung last-kmsg record identifies a kernel data abort at
+monotonic time 9228.758: a NULL-near read at virtual address `0x2e5`, with PC
+`rt_mutex_adjust_prio_chain+0x154/0x890`. The call trace is
+`rt_mutex_adjust_prio_chain` → `rt_mutex_adjust_pi` →
+`__sched_setscheduler` → `__do_sys_sched_setattr` →
+`__arm64_sys_sched_setattr`. The faulting instruction word is `f9401c08`; the
+saved `x0` is `0x2ad`, making the attempted address `0x2ad + 0x38 = 0x2e5`.
+This is evidence of a low invalid pointer being dereferenced during the kernel
+priority-inheritance chain walk; the precise field supplying it is not yet
+mapped. The local Samsung source archive's kernel Makefile reports version
+5.4.289, matching the handset kernel.
+
+The source path for this guarded build calls `sched_setattr_tid_uclamp_nochange`
+only after the monitor samples the target in state `D`, confirms the route gate
+is open and `pselect_active` both before and after the sample, and confirms the
+target was runnable after the gate opened. The kernel stack shows that this
+`sched_setattr` path entered `rt_mutex_adjust_pi` and faulted. Taken together,
+this strongly indicates that the timing change reached the intended blocked
+waiter state and that the scheduler trigger then crashed while walking its PI
+chain. This is an inference from the call stack and guarded source conditions;
+the monitor's sample itself was not flushed because durable logging is
+intentionally deferred across this timing-sensitive interval. The earlier
+`EDEADLK` return and this panic do not identify which PI-chain field is invalid.
+
+The kernel panic was followed by a Qualcomm apps-watchdog bite and an automatic
+reboot. ADB later reported `ro.boot.bootreason=kernel_panic,null`; the phone
+returned to the expected firmware and kernel, completed boot, and battery saver
+remained off. RMG showed KernelSU as `Unknown`, Shizuku running after recovery,
+and no completed run-history entry for this interrupted attempt. Shell access
+to `/sys/fs/pstore` was denied, but the system bugreport's nested Samsung
+`dumpstate_lastkmsg.lst` contained the panic and stack. No root or KernelSU load
+was obtained. Do not rerun this build unchanged. Next, keep the scheduler
+trigger disabled while validating the wait-state capture and map the invalid PI
+chain pointer against the exact 5.4.289 source.
+
+Evidence is in `build/pi-waiter-post-reclaim-pselect-first-20261129/`:
+
+- `rmg-pipe-oracle-checkpoint-after-panic.log` (SHA-256
+  `B540CD96F1D9CC4F0A909D32F692E80E88684AAB7AE8AAB0B198A9F3822C206B`), ending
+  at `readiness-locker-ready`.
+- `bugreport-after-panic.zip` (SHA-256
+  `0A982B707C8BEC8AF2772B4BEEAE7648C34B3B71A4D075C4E77EBC1A01AC33FA`), kept
+  locally because it contains broader device diagnostics.
+- `dumpstate_lastkmsg.lst` (SHA-256
+  `D15385E0BAD011B95012AAF604B1B193CC7C54C1159D71885A29296FEFC3AFB0`) and
+  `panic-excerpt.txt` (SHA-256
+  `D2898E90391B93104BB14155E429EB6397BFC28AF58970795D05C6DC42405FDA`).
+- `device-post-panic.txt` (SHA-256
+  `731BDCC353CEB88ED11957879DD3A9A0E39B11B78B4D6B10FC71DB7386340FF1`) and
+  `phone-ui-run-start.xml` (SHA-256
+  `0B6EFAF155C7B19DF046A4E6B597998BADFE5534A1AF34B531134BC62B7AF7AD`).
