@@ -1081,6 +1081,10 @@ void run_waiter32_route(void) {
   pthread_join(sanitize_holder, NULL);
 }
 
+#if RMG_DIAG_COW_REQUIRE_CPUS_67 || RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+static int rmg_diag_cow_affinity_preflight(void);
+#endif
+
 void run_main_route_threads(void) {
   reset_main_route_state();
   atomic_store(&route_in_handler, 0);
@@ -1114,6 +1118,30 @@ void run_main_route_threads(void) {
                                       __ATOMIC_ACQUIRE),
                       __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
                                       __ATOMIC_ACQUIRE));
+#endif
+#endif
+
+#if RMG_DIAG_COW_DYNAMIC_BIG_ROLES && RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+  /* The controlled-mm reclaim scan can run long enough for WALT to isolate
+   * different CPUs. Re-select and pin-check roles immediately before the
+   * route workers are created, after reclaim has completed. */
+  pr_info("RMG_COW_DYNAMIC_ROLE_REFRESH phase=post-reclaim begin=1\n");
+  if (!rmg_diag_cow_affinity_preflight()) {
+    pr_warning("strict post-reclaim COW role preflight failed; stopping "
+               "before route workers\n");
+    rmg_diag_record_placement_error(ENODEV);
+    atomic_store(&route_done, 1);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("cow-role-post-reclaim-stop", 0, ENODEV);
+#endif
+    return;
+  }
+  pr_info("RMG_COW_DYNAMIC_ROLE_REFRESH phase=post-reclaim helper=%d "
+          "consumer=%d pass=1\n",
+          rmg_diag_pi_helper_cpu(), rmg_diag_pi_consumer_cpu());
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("cow-role-post-reclaim-pass",
+                      rmg_diag_pi_helper_cpu(), rmg_diag_pi_consumer_cpu());
 #endif
 #endif
 

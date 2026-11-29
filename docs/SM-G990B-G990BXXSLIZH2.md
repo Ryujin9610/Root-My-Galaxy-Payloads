@@ -7982,3 +7982,54 @@ checkpoint stream. This will show whether the real payload reaches monitor
 thread entry and which operation completes immediately before any new failure.
 The one-run stdout and pulled checkpoint are retained locally under
 `build/cow-dynamic-role-aware-preflight-20261129/`; they are not committed.
+
+#### Recovered monitor startup trace and dynamic-role refresh (2026-11-29)
+
+The next COW-only candidate added durable checkpoints around monitor thread
+creation, entry, rseq handling, affinity widening and selection, task-stat
+setup, and ready publication. Its single run reached monitor thread entry and
+completed rseq handling; `pthread_create()` returned 0. This rules out thread
+creation as the failure point in that run.
+
+The durable log shows the role preflight initially passed with allowed mask
+`0xdf` (CPUs 0–4, 6, and 7), selecting helper CPU 4 and consumer CPU 6. The
+controlled-mm scan later completed at attempt 82, finding five candidate
+groups and selecting one; the 512-MiB COW mapping was then prepared. When the
+monitor widened its own affinity, its live allowed mask was `0x6f` (CPUs 0–3,
+5, and 6). That mask no longer included helper CPU 4. The monitor recorded
+`readiness-observer-helper-unavailable` and then
+`readiness-monitor-affinity-failed ... errno=19` (`ENODEV`). Thus the immediate
+failure is a stale helper-CPU choice after scheduler affinity changed during
+the long reclaim scan. This explains the affinity failure, but not the later
+kernel panic: no stack trace was recoverable, so its cause remains unknown.
+
+The source now refreshes the role-aware COW preflight after reclaim and before
+route workers are created. It selects and exact-pin-checks roles from the
+current scheduler mask. The passive monitor and mmap-locker also select a
+replacement helper from their own live masks if the preferred helper has
+become unavailable, while keeping the waiter, consumer, and observer on
+separate CPUs. If the mask has no valid distinct roles, the route still stops
+before its trigger. Under the observed `0x6f` mask, the selector is expected
+to choose helper CPU 5 and consumer CPU 6; this selection has not yet been
+confirmed on-device.
+
+The updated source compiled with NDK r27c for Android API 30. The guarded
+candidate is
+`build/cow-monitor-startup-dynamic-refresh-20261129/cve-2026-43499-app.so`
+(190,704 bytes; SHA-256
+`0DC21D906491FE1E749CEBBBDEF485DB7EDE3FFD967DBE2812E8E1C8FBAB625D`). It
+retains the 512-MiB COW-only diagnostic profile; CFI, physical read/write,
+root, and KernelSU loading are disabled. The build includes the controlled-mm
+substage trace as well as durable monitor checkpoints. The binary contains
+the post-reclaim refresh, helper-refresh, and monitor-create checkpoint
+markers. This candidate has been built only; it has not been installed or run.
+
+For the reliability question, the record contains at least one earlier run
+with a confirmed `uid=2000->0` transition and `root=1`. The later COW-only
+diagnostics deliberately disable root and therefore do not measure the full
+exploit's success rate. Existing runs also used different builds and stages,
+so they do not provide a sound percentage or a controlled comparison with
+other Samsung devices. The changing scheduler mask is a concrete source of
+flakiness in this COW route; the new refresh addresses that specific failure
+mode, but its effect on full exploit reliability still needs a controlled
+same-build run series.

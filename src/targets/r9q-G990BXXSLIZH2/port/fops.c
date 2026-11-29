@@ -1,5 +1,15 @@
 #include "common.h"
 
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+static void readiness_checkpoint_preserve_errno(
+    const char *stage, unsigned long long value1,
+    unsigned long long value2) {
+  int saved_errno = errno;
+  rmg_diag_checkpoint(stage, value1, value2);
+  errno = saved_errno;
+}
+#endif
+
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && RMG_DIAG_PASSIVE_COW_OBSERVER
 #if !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
     ((!defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY) && \
@@ -1471,8 +1481,36 @@ static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
                                                 int waiter_core) {
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int preferred = rmg_diag_pi_helper_cpu();
-  return preferred < CPU_SETSIZE && preferred != waiter_core &&
-         CPU_ISSET(preferred, allowed) ? preferred : -1;
+  if (preferred >= 0 && preferred < CPU_SETSIZE &&
+      preferred != waiter_core && CPU_ISSET(preferred, allowed))
+    return preferred;
+#if RMG_DIAG_DYNAMIC_BIG_ROLES
+  int consumer = rmg_diag_pi_consumer_cpu();
+  if (consumer >= 0 && consumer < CPU_SETSIZE &&
+      CPU_ISSET(consumer, allowed)) {
+    static const int helper_candidates[] = {4, 5, 6};
+    for (size_t i = 0;
+         i < sizeof(helper_candidates) / sizeof(helper_candidates[0]); i++) {
+      int candidate = helper_candidates[i];
+      if (candidate >= CPU_SETSIZE || candidate == waiter_core ||
+          candidate == consumer || candidate == RMG_DIAG_COW_OBSERVER_CPU ||
+          !CPU_ISSET(candidate, allowed))
+        continue;
+      __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, candidate,
+                       __ATOMIC_RELEASE);
+      pr_info("RMG_COW_DYNAMIC_ROLE_REFRESH phase=passive_observer "
+              "old_helper=%d helper=%d consumer=%d allowed=%016llx\n",
+              preferred, candidate, consumer,
+              readiness_affinity_mask64(allowed));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      readiness_checkpoint_preserve_errno(
+          "readiness-observer-helper-refresh", preferred, candidate);
+#endif
+      return candidate;
+    }
+  }
+#endif
+  return -1;
 #else
 #if defined(RMG_DIAG_PASSIVE_COW_HELPER_CORE) && \
     RMG_DIAG_PASSIVE_COW_HELPER_CORE >= 0
@@ -1507,28 +1545,75 @@ static int readiness_pin_passive_observer(
 
   if (waiter_core < 0) {
     errno = EINVAL;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno(
+        "readiness-observer-invalid-waiter", waiter_core, EINVAL);
+#endif
     return -1;
   }
 
-  if (sched_getaffinity(0, sizeof(inherited), &inherited) != 0)
+  errno = 0;
+  int inherited_ret = sched_getaffinity(0, sizeof(inherited), &inherited);
+  int inherited_errno = inherited_ret == 0 ? 0 : errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-get-inherited",
+                                      inherited_ret, inherited_errno);
+#endif
+  if (inherited_ret != 0) {
+    errno = inherited_errno;
     return -1;
+  }
   *inherited_bits = readiness_affinity_mask64(&inherited);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-inherited-mask",
+                                      waiter_core, *inherited_bits);
+#endif
 
   /* pthread_create inherited the waiter's selected CPU mask. Widen only
    * this monitor thread to discover its effective allowed mask, then keep it
    * off both the waiter and the selected COW mmap helper CPU. */
-  if (sched_setaffinity(0, sizeof(all_cpus), &all_cpus) != 0)
+  errno = 0;
+  int widen_ret = sched_setaffinity(0, sizeof(all_cpus), &all_cpus);
+  int widen_errno = widen_ret == 0 ? 0 : errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-widen",
+                                      widen_ret, widen_errno);
+#endif
+  if (widen_ret != 0) {
+    errno = widen_errno;
     return -1;
-  if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0)
+  }
+  errno = 0;
+  int allowed_ret = sched_getaffinity(0, sizeof(allowed), &allowed);
+  int allowed_errno = allowed_ret == 0 ? 0 : errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-get-allowed",
+                                      allowed_ret, allowed_errno);
+#endif
+  if (allowed_ret != 0) {
+    errno = allowed_errno;
     return -1;
+  }
   *allowed_bits = readiness_affinity_mask64(&allowed);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-allowed-mask",
+                                      *allowed_bits, waiter_core);
+#endif
 
   *helper_core = readiness_select_passive_helper_core(&allowed,
                                                        waiter_core);
   if (*helper_core < 0) {
     errno = ENODEV;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno(
+        "readiness-observer-helper-unavailable", *allowed_bits, waiter_core);
+#endif
     return -1;
   }
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-helper-selected",
+                                      *helper_core, *allowed_bits);
+#endif
 
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int observer_target = RMG_DIAG_COW_OBSERVER_CPU;
@@ -1537,6 +1622,11 @@ static int readiness_pin_passive_observer(
       observer_target == *helper_core ||
       !CPU_ISSET(observer_target, &allowed)) {
     errno = ENODEV;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno(
+        "readiness-observer-role-check-failed", waiter_core,
+        observer_target);
+#endif
     return -1;
   }
 
@@ -1545,10 +1635,16 @@ static int readiness_pin_passive_observer(
   errno = 0;
   int pin_ret = sched_setaffinity(0, sizeof(requested), &requested);
   int pin_errno = pin_ret == 0 ? 0 : errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-pin",
+                                      pin_ret, pin_errno);
+#endif
   errno = 0;
   int effective_ret = sched_getaffinity(0, sizeof(effective), &effective);
   int effective_errno = effective_ret == 0 ? 0 : errno;
+  errno = 0;
   int current_cpu = sched_getcpu();
+  int current_cpu_errno = current_cpu >= 0 ? 0 : errno;
   int effective_count = 0;
   if (effective_ret == 0) {
     for (int cpu = 0; cpu < CPU_SETSIZE; cpu++)
@@ -1560,17 +1656,33 @@ static int readiness_pin_passive_observer(
                  effective_count == 1 &&
                  CPU_ISSET(observer_target, &effective) &&
                  current_cpu == observer_target;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-effective",
+                                      *effective_bits, current_cpu);
+  readiness_checkpoint_preserve_errno("readiness-observer-verify",
+                                      verified, effective_count);
+#endif
   pr_info("RMG_COW_CPU_PIN role=observer requested=%d set=%d/%d "
           "effective=%016llx/%d current=%d verified=%d "
           "helper=%d waiter=%d\n",
           observer_target, pin_ret, pin_errno, *effective_bits,
           effective_errno, current_cpu, verified, *helper_core, waiter_core);
   if (!verified) {
-    errno = pin_errno ? pin_errno :
-            effective_errno ? effective_errno : EINVAL;
+    int verify_errno = pin_errno ? pin_errno :
+                       effective_errno ? effective_errno :
+                       current_cpu_errno ? current_cpu_errno : EINVAL;
+    errno = verify_errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno("readiness-observer-verify-failed",
+                                        verify_errno, current_cpu);
+#endif
     return -1;
   }
   *observer_core = observer_target;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-observer-verified",
+                                      observer_target, *effective_bits);
+#endif
   return 0;
 #else
   int last_errno = ENODEV;
@@ -1580,12 +1692,22 @@ static int readiness_pin_passive_observer(
       continue;
     CPU_ZERO(&requested);
     CPU_SET(cpu, &requested);
-    if (sched_setaffinity(0, sizeof(requested), &requested) != 0) {
-      last_errno = errno;
+    errno = 0;
+    int pin_ret = sched_setaffinity(0, sizeof(requested), &requested);
+    int pin_errno = pin_ret == 0 ? 0 : errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno("readiness-observer-pin-candidate",
+                                        cpu, pin_errno);
+#endif
+    if (pin_ret != 0) {
+      last_errno = pin_errno;
       continue;
     }
-    if (sched_getaffinity(0, sizeof(effective), &effective) != 0) {
-      last_errno = errno;
+    errno = 0;
+    int effective_ret = sched_getaffinity(0, sizeof(effective), &effective);
+    int effective_errno = effective_ret == 0 ? 0 : errno;
+    if (effective_ret != 0) {
+      last_errno = effective_errno;
       continue;
     }
     int effective_count = 0;
@@ -1595,6 +1717,10 @@ static int readiness_pin_passive_observer(
         sched_getcpu() == cpu) {
       *observer_core = cpu;
       *effective_bits = readiness_affinity_mask64(&effective);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      readiness_checkpoint_preserve_errno("readiness-observer-verified",
+                                          cpu, *effective_bits);
+#endif
       return 0;
     }
     last_errno = EINVAL;
@@ -1631,6 +1757,11 @@ static void *readiness_mmap_lock_thread(void *arg) {
   int locker_core = -1;
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int target_core = rmg_diag_pi_helper_cpu();
+#if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && \
+    RMG_DIAG_PASSIVE_COW_OBSERVER
+  target_core = readiness_select_passive_helper_core(&restored_mask,
+                                                      waiter_core);
+#endif
   cpu_set_t requested_mask, effective_mask;
   CPU_ZERO(&requested_mask);
   CPU_ZERO(&effective_mask);
@@ -1641,7 +1772,7 @@ static void *readiness_mmap_lock_thread(void *arg) {
   int effective_errno = 0;
   int current_cpu = -1;
   int effective_count = 0;
-  if (restore_ret == 0 && restored_ret == 0 &&
+  if (restore_ret == 0 && restored_ret == 0 && target_core >= 0 &&
       target_core < CPU_SETSIZE &&
       CPU_ISSET(target_core, &restored_mask)) {
     CPU_SET(target_core, &requested_mask);
@@ -2802,7 +2933,15 @@ static void readiness_log_task_wchan(pid_t tid) {
 
 static void *readiness_block_monitor_thread(void *arg) {
   struct readiness_block_monitor *monitor = arg;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-monitor-thread-entry",
+                                      syscall(SYS_gettid), monitor->tid);
+#endif
   disable_rseq_for_thread();
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-monitor-rseq-done",
+                                      syscall(SYS_gettid), monitor->seq);
+#endif
 #if defined(RMG_DIAG_SCHEDSTAT_TRACE) && RMG_DIAG_SCHEDSTAT_TRACE
   int waiter_schedstat_fd = -1;
 #if defined(RMG_DIAG_PI_HELPER_STATE_TRACE_ACTIVE)
@@ -2813,12 +2952,21 @@ static void *readiness_block_monitor_thread(void *arg) {
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && RMG_DIAG_PASSIVE_COW_OBSERVER
   int waiter_core = atomic_load_explicit(&route_waiter_core,
                                          memory_order_acquire);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-monitor-affinity-start",
+                                      waiter_core, monitor->tid);
+#endif
   if (readiness_pin_passive_observer(
           waiter_core, &monitor->observer_core, &monitor->helper_core,
           &monitor->observer_inherited_affinity,
           &monitor->observer_allowed_affinity,
           &monitor->observer_effective_affinity) != 0) {
     monitor->observer_affinity_errno = errno ? errno : EINVAL;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno("readiness-monitor-affinity-failed",
+                                        waiter_core,
+                                        monitor->observer_affinity_errno);
+#endif
     pr_error("readiness passive monitor affinity failed waiter_core=%d "
              "errno=%d\n",
              waiter_core, monitor->observer_affinity_errno);
@@ -2832,6 +2980,11 @@ static void *readiness_block_monitor_thread(void *arg) {
           monitor->observer_allowed_affinity, monitor->helper_core,
           monitor->observer_effective_affinity, monitor->observer_core,
           sched_getcpu(), waiter_core);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  readiness_checkpoint_preserve_errno("readiness-monitor-affinity-ready",
+                                      monitor->observer_core,
+                                      monitor->observer_effective_affinity);
+#endif
 #endif
 
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
@@ -2855,6 +3008,8 @@ static void *readiness_block_monitor_thread(void *arg) {
 #endif
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("readiness-monitor-open", monitor->tid, fd);
+  readiness_checkpoint_preserve_errno("readiness-monitor-ready-publish",
+                                      monitor->tid, fd);
 #endif
   atomic_store_explicit(&monitor->ready, 1, memory_order_release);
 
@@ -3759,6 +3914,10 @@ void do_readiness_pause_route(void) {
 #endif
     int thread_err = pthread_create(&block_monitor, NULL,
                                     readiness_block_monitor_thread, &monitor);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    readiness_checkpoint_preserve_errno("readiness-monitor-create-return",
+                                        thread_err, route_attempt);
+#endif
     if (thread_err == 0) {
       monitor_started = 1;
       while (!atomic_load_explicit(&monitor.ready, memory_order_acquire))
