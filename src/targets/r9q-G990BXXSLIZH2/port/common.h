@@ -310,6 +310,18 @@ void rmg_diag_checkpoint_text(const char *stage,
 #ifndef RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
 #define RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT 0
 #endif
+#ifndef RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#define RMG_PI_DYNAMIC_ROLE_PLACEMENT 0
+#endif
+#ifndef RMG_PI_ROUTE_WAITER_CPU
+#define RMG_PI_ROUTE_WAITER_CPU 0
+#endif
+#ifndef RMG_PI_ROUTE_HELPER_CPU
+#define RMG_PI_ROUTE_HELPER_CPU 4
+#endif
+#ifndef RMG_PI_ROUTE_CONSUMER_CPU
+#define RMG_PI_ROUTE_CONSUMER_CPU 5
+#endif
 #if RMG_DIAG_COW_STRICT_PLACEMENT && RMG_DIAG_PI_STRICT_PLACEMENT
 #error "select only one strict placement diagnostic"
 #endif
@@ -326,10 +338,50 @@ void rmg_diag_checkpoint_text(const char *stage,
 #if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT && RMG_DIAG_COW_REQUIRE_CPUS_67
 #error "select either the fixed CPU 6/7 or role-aware COW preflight"
 #endif
+#if RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#if !defined(APP_PAYLOAD) || !APP_PAYLOAD
+#error "route-level dynamic placement is only available in the app payload"
+#endif
+#if RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT || \
+    RMG_DIAG_PI_DYNAMIC_BIG_ROLES || RMG_DIAG_COW_DYNAMIC_BIG_ROLES || \
+    RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT || RMG_DIAG_COW_REQUIRE_CPUS_67 || \
+    (defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY) || \
+    (defined(RMG_DIAG_PI_PROBE_ONLY) && RMG_DIAG_PI_PROBE_ONLY) || \
+    (defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) && \
+     RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+    (defined(RMG_DIAG_FOPS_READBACK_ONLY) && RMG_DIAG_FOPS_READBACK_ONLY) || \
+    (defined(RMG_DIAG_FDSET_PREFLIGHT_ONLY) && \
+     RMG_DIAG_FDSET_PREFLIGHT_ONLY) || \
+    (defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && \
+     RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+    (defined(RMG_DIAG_COW_CONSUMER_AFFINITY) && \
+     RMG_DIAG_COW_CONSUMER_AFFINITY) || \
+    (defined(RMG_DIAG_COW_PARENT_AFFINITY_ONLY) && \
+     RMG_DIAG_COW_PARENT_AFFINITY_ONLY) || \
+    (defined(APP_PHYS_P0_ORACLE) && APP_PHYS_P0_ORACLE) || \
+    (defined(RMG_DIAG_PIPE_HANDOFF) && RMG_DIAG_PIPE_HANDOFF) || \
+    (defined(RMG_DIAG_CONTROLLED_MM) && RMG_DIAG_CONTROLLED_MM) || \
+    (defined(RMG_DIAG_CONTROLLED_RECLAIM_ONLY) && \
+     RMG_DIAG_CONTROLLED_RECLAIM_ONLY) || \
+    (defined(RMG_DIAG_LOAD_ONLY) && RMG_DIAG_LOAD_ONLY) || \
+    (defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY)
+#error "route-level dynamic placement cannot be combined with stop-only diagnostics"
+#endif
+#if RMG_PI_ROUTE_WAITER_CPU < 0 || RMG_PI_ROUTE_WAITER_CPU > 63 || \
+    RMG_PI_ROUTE_HELPER_CPU < 0 || RMG_PI_ROUTE_HELPER_CPU > 63 || \
+    RMG_PI_ROUTE_CONSUMER_CPU < 0 || RMG_PI_ROUTE_CONSUMER_CPU > 63 || \
+    RMG_PI_ROUTE_WAITER_CPU == RMG_PI_ROUTE_HELPER_CPU || \
+    RMG_PI_ROUTE_WAITER_CPU == RMG_PI_ROUTE_CONSUMER_CPU || \
+    RMG_PI_ROUTE_HELPER_CPU == RMG_PI_ROUTE_CONSUMER_CPU
+#error "route-level dynamic placement requires three distinct valid CPU roles"
+#endif
+#endif
 #define RMG_DIAG_DYNAMIC_BIG_ROLES \
-  (RMG_DIAG_PI_DYNAMIC_BIG_ROLES || RMG_DIAG_COW_DYNAMIC_BIG_ROLES)
+  (RMG_DIAG_PI_DYNAMIC_BIG_ROLES || RMG_DIAG_COW_DYNAMIC_BIG_ROLES || \
+   RMG_PI_DYNAMIC_ROLE_PLACEMENT)
 #define RMG_DIAG_STRICT_ROLE_PLACEMENT \
-  (RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
+  (RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT || \
+   RMG_PI_DYNAMIC_ROLE_PLACEMENT)
 #ifndef RMG_DIAG_COW_WAITER_CPU
 #define RMG_DIAG_COW_WAITER_CPU 6
 #endif
@@ -343,17 +395,27 @@ void rmg_diag_checkpoint_text(const char *stage,
 #define RMG_DIAG_COW_OBSERVER_CPU 0
 #endif
 
+#if RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#define RMG_PI_ROLE_WAITER_CPU RMG_PI_ROUTE_WAITER_CPU
+#define RMG_PI_ROLE_HELPER_BASE_CPU RMG_PI_ROUTE_HELPER_CPU
+#define RMG_PI_ROLE_CONSUMER_BASE_CPU RMG_PI_ROUTE_CONSUMER_CPU
+#else
+#define RMG_PI_ROLE_WAITER_CPU RMG_DIAG_COW_WAITER_CPU
+#define RMG_PI_ROLE_HELPER_BASE_CPU RMG_DIAG_COW_HELPER_CPU
+#define RMG_PI_ROLE_CONSUMER_BASE_CPU RMG_DIAG_COW_CONSUMER_CPU
+#endif
+
 #if RMG_DIAG_DYNAMIC_BIG_ROLES
 extern int rmg_diag_pi_dynamic_helper_cpu;
 extern int rmg_diag_pi_dynamic_consumer_cpu;
 static inline int rmg_diag_pi_helper_cpu(void) {
   int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu, __ATOMIC_ACQUIRE);
-  return cpu >= 0 ? cpu : RMG_DIAG_COW_HELPER_CPU;
+  return cpu >= 0 ? cpu : RMG_PI_ROLE_HELPER_BASE_CPU;
 }
 static inline int rmg_diag_pi_consumer_cpu(void) {
   int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
                             __ATOMIC_ACQUIRE);
-  return cpu >= 0 ? cpu : RMG_DIAG_COW_CONSUMER_CPU;
+  return cpu >= 0 ? cpu : RMG_PI_ROLE_CONSUMER_BASE_CPU;
 }
 #else
 static inline int rmg_diag_pi_helper_cpu(void) {

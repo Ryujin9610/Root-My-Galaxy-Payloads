@@ -8102,10 +8102,9 @@ The PI route already has a dynamic helper/consumer selector. With
 the waiter, observer, helper, and consumer pins, restores the caller's
 affinity, refreshes roles after reclaim before creating route workers, and
 checks placement again before `CMP_REQUEUE_PI`. These checks are fail-closed.
-The passive-observer helper fallback is a separate path in `fops.c`; it
-selects from the observer's live allowed mask and updates the shared dynamic
-helper CPU. Its relationship to the active route worker must be reviewed
-before reusing it in a root-capable payload.
+The passive-observer helper fallback is a separate COW-only diagnostic path
+in `fops.c`. The full-route implementation below uses a dedicated active
+mmap-helper selector instead of enabling or reusing the passive observer.
 
 Those PI flags cannot be enabled unchanged for the full route. In
 `common.h`, `RMG_DIAG_PI_DYNAMIC_BIG_ROLES` requires strict PI placement, while
@@ -8118,10 +8117,40 @@ fdset-only route combinations. Separately,
 Therefore neither tested diagnostic candidate can be made root-capable by
 changing a build flag.
 
-The next source change should expose the validated role selection and exact
-pin checks through a narrowly scoped route-level placement option. It should
-retain the current role-distinctness and restore checks and stop before the
-trigger whenever any requested role cannot be verified. The existing reclaim,
-pipe-page identity, marker-correlation, scratch physical-read/write, CFI, and
-root gates must remain unchanged. This review made no source-code change and
-did not build or run a payload.
+#### Full-route dynamic role placement implementation (2026-11-30)
+
+The route-level placement option is now implemented as
+`RMG_PI_DYNAMIC_ROLE_PLACEMENT`, defaulting to off. It is limited at compile
+time to the app payload and rejects the COW-only, PI-probe-only, observer,
+fixed-role diagnostic, and other stop-only modes. Its default roles are the
+waiter on CPU 0, with helper/consumer initially preferred on CPUs 4 and 5.
+The selector chooses two distinct currently allowed CPUs from 4–6, preferring
+that 4/5 pair and then trying the remaining ordered pairs. The waiter must
+remain distinct and individually pin-verifiable.
+
+The payload preflights the roles at exploit entry, refreshes the helper and
+consumer pair after reclaim before creating those workers, and checks again
+before `CMP_REQUEUE_PI`. At that final check it reads the live consumer
+thread's affinity by TID and requires the selected consumer CPU to remain its
+only allowed CPU. It may refresh the helper, but it does not move the running
+consumer; if its affinity changed or disappeared, the route stops before the
+trigger. When the later mmap helper starts, it selects from its own live mask,
+avoids the waiter and consumer CPUs, and verifies its exact pin. If no valid
+role is available, it aborts the route before the COW operation.
+
+This option uses the existing readiness-pause PI route so the active COW/mmap
+helper participates in role selection. It does not enable the COW-only or
+CFI-only stop guards. The downstream exploit, physical read/write, CFI, root,
+and KernelSU stages remain unverified with this new placement option; no
+device execution has been performed with the candidate.
+
+The candidate compiled with Android NDK r27c (Clang 18.0.3) for Android API
+30 as an ARM64 shared object. It is
+`build/full-route-dynamic-role-placement-20261130/cve-2026-43499-app.so`
+(164,960 bytes; SHA-256
+`BA60E077D1F89B40E0D80C5DEA24E903A8925A30A7579A8BDA7D8D5A07428FEF`). The
+build used `RMG_PI_DYNAMIC_ROLE_PLACEMENT=1` and durable checkpoints. The ELF
+and role-selection/checkpoint strings were inspected. Compilation succeeded
+with non-fatal unused-static-function warnings in the existing `util.c`,
+`fops.c`, and `root.c` sources. The candidate is local and was neither copied
+to the phone nor executed.

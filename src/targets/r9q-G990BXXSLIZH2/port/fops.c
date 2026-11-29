@@ -1465,7 +1465,8 @@ static int readiness_prepare_pte_region(struct readiness_cow_ctx *ctx) {
   return 1;
 }
 
-#if defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE
+#if (defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE) || \
+    RMG_PI_DYNAMIC_ROLE_PLACEMENT
 static unsigned long long readiness_affinity_mask64(const cpu_set_t *mask) {
   unsigned long long bits = 0;
   for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++) {
@@ -1473,6 +1474,51 @@ static unsigned long long readiness_affinity_mask64(const cpu_set_t *mask) {
       bits |= 1ULL << cpu;
   }
   return bits;
+}
+#endif
+
+#if RMG_PI_DYNAMIC_ROLE_PLACEMENT
+static int readiness_select_route_helper_core(const cpu_set_t *allowed,
+                                              int waiter_core) {
+  int preferred = rmg_diag_pi_helper_cpu();
+  int consumer = rmg_diag_pi_consumer_cpu();
+  if (preferred >= 0 && preferred < CPU_SETSIZE &&
+      preferred != waiter_core && preferred != consumer &&
+      consumer >= 0 && consumer < CPU_SETSIZE &&
+      CPU_ISSET(preferred, allowed) && CPU_ISSET(consumer, allowed))
+    return preferred;
+
+  if (consumer < 0 || consumer >= CPU_SETSIZE || consumer == waiter_core ||
+      !CPU_ISSET(consumer, allowed)) {
+    pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=consumer-unavailable "
+               "waiter=%d helper=%d consumer=%d allowed=%016llx\n",
+               waiter_core, preferred, consumer,
+               readiness_affinity_mask64(allowed));
+    return -1;
+  }
+
+  static const int helper_candidates[] = {4, 5, 6};
+  for (size_t i = 0;
+       i < sizeof(helper_candidates) / sizeof(helper_candidates[0]); i++) {
+    int candidate = helper_candidates[i];
+    if (candidate == waiter_core || candidate == consumer ||
+        candidate < 0 || candidate >= CPU_SETSIZE ||
+        !CPU_ISSET(candidate, allowed))
+      continue;
+    __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, candidate,
+                     __ATOMIC_RELEASE);
+    pr_info("RMG_PI_DYNAMIC_ROLE_REFRESH phase=helper-live-mask "
+            "old_helper=%d helper=%d consumer=%d allowed=%016llx\n",
+            preferred, candidate, consumer,
+            readiness_affinity_mask64(allowed));
+    return candidate;
+  }
+
+  pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=no-distinct-cpu "
+             "waiter=%d helper=%d consumer=%d allowed=%016llx\n",
+             waiter_core, preferred, consumer,
+             readiness_affinity_mask64(allowed));
+  return -1;
 }
 #endif
 
@@ -1736,7 +1782,8 @@ static void *readiness_mmap_lock_thread(void *arg) {
   disable_rseq_for_thread();
   atomic_store_explicit(&ctx->tid, (int)syscall(SYS_gettid),
                         memory_order_release);
-#if defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE
+#if (defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE) || \
+    RMG_PI_DYNAMIC_ROLE_PLACEMENT
   int waiter_core = atomic_load(&route_waiter_core);
   cpu_set_t inherited_mask, restore_mask, restored_mask;
   memset(&inherited_mask, 0, sizeof(inherited_mask));
@@ -1761,6 +1808,9 @@ static void *readiness_mmap_lock_thread(void *arg) {
     RMG_DIAG_PASSIVE_COW_OBSERVER
   target_core = readiness_select_passive_helper_core(&restored_mask,
                                                       waiter_core);
+#elif RMG_PI_DYNAMIC_ROLE_PLACEMENT
+  target_core = readiness_select_route_helper_core(&restored_mask,
+                                                   waiter_core);
 #endif
   cpu_set_t requested_mask, effective_mask;
   CPU_ZERO(&requested_mask);
@@ -3938,7 +3988,7 @@ void do_readiness_pause_route(void) {
                                   readiness_mmap_lock_thread, &cow_ctx);
       if (thread_err == 0) {
         mmap_locker_started = 1;
-#if RMG_DIAG_PI_STRICT_PLACEMENT
+#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT
         int strict_locker_tid = 0;
         while (!(strict_locker_tid = atomic_load_explicit(
                      &cow_ctx.tid, memory_order_acquire)))
