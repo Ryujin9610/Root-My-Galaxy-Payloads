@@ -7508,19 +7508,33 @@ panic is in the owner's separate PI-lock attempt, most consistently its
 chain-lock call. The logged `CMP_REQUEUE_PI` result is not the return value of
 the panicking thread's syscall.
 
-In the matching Samsung 5.4.289 `kernel/futex.c` and
-`kernel/locking/rtmutex.c` sources, `futex_lock_pi()` enters
-`rt_mutex_cleanup_proxy_lock()` if proxy-lock setup returns an error or a
-blocked proxy-lock wait fails. Cleanup calls `remove_waiter()` when the caller
-did not acquire the mutex, and that path may walk the owner's PI chain through
-`rt_mutex_adjust_prio_chain()`. The owner call has no timeout, and the recorded
-`SIGUSR1` targets TID 11799 rather than TID 11800. This makes an unexpected
-proxy-lock/deadlock result or invalid PI-chain state the leading explanation,
-but the return value from TID 11800's `FUTEX_LOCK_PI` was not recorded, so the
-exact trigger remains unproven. The prior panic dump has the same function
-offsets (`rt_mutex_adjust_prio_chain+0x878`, LR `+0x108`) and call frames, but
-belongs to a different userspace process; this supports a recurring kernel
-PI-chain cleanup failure rather than a COW-observer-specific failure.
+In the matching Samsung 5.4.289 `kernel/futex.c`, the panicking
+`futex_lock_pi()` path calls `__rt_mutex_start_proxy_lock()`, which enqueues a
+waiter and performs `RT_MUTEX_FULL_CHAINWALK` deadlock detection. A negative
+start result goes directly to cleanup; `rt_mutex_cleanup_proxy_lock()` then
+calls `remove_waiter()` if the caller did not acquire the mutex, and that path
+can walk the owner's PI chain through `rt_mutex_adjust_prio_chain()`. This
+matches the panic's `futex_lock_pi` → `rt_mutex_cleanup_proxy_lock` →
+`remove_waiter` stack. The owner's chain-lock call had no timeout, and the
+recorded `SIGUSR1` targeted TID 11799 rather than panicking TID 11800. Because
+the main thread had just recorded `FUTEX_CMP_REQUEUE_PI` returning `EDEADLK`,
+an immediate deadlock-detection error from the owner's proxy-lock start is the
+leading trigger hypothesis. Neither the owner's `FUTEX_LOCK_PI` return value
+nor its errno was saved, so `-EDEADLK` remains an inference rather than a
+confirmed result.
+
+The addresses also separate this fault from the intended fake objects. The
+checkpoint's `page_base` is `0xffffff8037338000`; the target offsets place
+`fake_lock` at `page_base + 0x2210 = 0xffffff803733a210` and `fake_w0` at
+`page_base + 0x2350 = 0xffffff803733a350`. Neither matches the panic's
+`x23=0xffffffc02c183d80` mutex or `x0=0xffffffc02c183df0` selected waiter.
+This is evidence that the failing waiter-tree entry is not the payload's
+intended fake waiter at those addresses. It does not identify which real PI
+operation or race supplied the bad entry. The earlier panic dump has the same
+function offsets (`rt_mutex_adjust_prio_chain+0x878`, LR `+0x108`) and call
+frames, but belongs to a different userspace process; this supports a
+recurring PI-chain cleanup failure rather than a COW-observer-specific
+failure.
 
 The panic address is now symbolized with a local reconstruction from the
 matching Samsung 5.4.289 source archive and the device's `/proc/config.gz`.
