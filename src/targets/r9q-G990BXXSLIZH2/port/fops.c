@@ -58,6 +58,16 @@
 #define RMG_DIAG_READINESS_STATE_TRACE 1
 #endif
 
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+#if !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
+    !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+    !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+    !defined(RMG_DIAG_PASSIVE_COW_OBSERVER_EVERY_POLL) || \
+    !RMG_DIAG_PASSIVE_COW_OBSERVER_EVERY_POLL
+#error "per-sample COW tracing requires every-poll passive observation in COW-only mode"
+#endif
+#endif
+
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER_EVERY_POLL) && \
     RMG_DIAG_PASSIVE_COW_OBSERVER_EVERY_POLL
 #if !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
@@ -1953,15 +1963,22 @@ static void readiness_probe_anon_soft_dirty(
 #endif
 
 #if defined(RMG_DIAG_READINESS_STATE_TRACE)
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+#define READINESS_MONITOR_STATE_TRACE_CAP 512
+#else
 #define READINESS_MONITOR_STATE_TRACE_CAP 32
+#endif
 struct readiness_monitor_state_event {
   long long at_us;
   unsigned long long polls;
   int tid;
   int target;
   int state;
-  int gate;
-  int pselect_active;
+  int target_last_cpu;
+  int gate_before;
+  int gate_after;
+  int pselect_before;
+  int pselect_after;
   int observer_cpu;
 };
 #endif
@@ -2103,8 +2120,10 @@ struct readiness_block_monitor {
 #endif
 };
 
-static char readiness_task_state(int fd) {
-  char buf[256];
+static char readiness_task_state_cpu(int fd, int *last_cpu) {
+  if (last_cpu)
+    *last_cpu = -1;
+  char buf[512];
   ssize_t len = pread(fd, buf, sizeof(buf) - 1, 0);
   if (len <= 0)
     return 0;
@@ -2112,7 +2131,29 @@ static char readiness_task_state(int fd) {
   char *rparen = strrchr(buf, ')');
   if (!rparen || rparen[1] != ' ' || !rparen[2])
     return 0;
-  return rparen[2];
+  if (!last_cpu)
+    return rparen[2];
+  /* /proc/<tid>/stat field 39 is the last CPU on which the task ran. */
+  char *cursor = rparen + 2;
+  char state = 0;
+  for (int field = 3; field <= 39; field++) {
+    while (*cursor == ' ')
+      cursor++;
+    if (!*cursor)
+      break;
+    char *token = cursor;
+    while (*cursor && *cursor != ' ')
+      cursor++;
+    if (field == 3)
+      state = *token;
+    else if (field == 39 && last_cpu)
+      *last_cpu = (int)strtol(token, NULL, 10);
+  }
+  return state;
+}
+
+static char readiness_task_state(int fd) {
+  return readiness_task_state_cpu(fd, NULL);
 }
 
 #if defined(RMG_DIAG_LIVE_HELPER_SYSCALL_TRACE) && \
@@ -2447,10 +2488,39 @@ static void readiness_monitor_state_mark(
   entry->tid = tid;
   entry->target = target;
   entry->state = (int)(unsigned char)state;
-  entry->gate = gate;
-  entry->pselect_active = pselect_active;
+  entry->target_last_cpu = -1;
+  entry->gate_before = gate;
+  entry->gate_after = gate;
+  entry->pselect_before = pselect_active;
+  entry->pselect_after = pselect_active;
   entry->observer_cpu = observer_cpu;
 }
+
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+static void readiness_monitor_state_sample_mark(
+    struct readiness_block_monitor *monitor, int target, int tid, char state,
+    unsigned long long polls, int target_last_cpu, int gate_before,
+    int gate_after, int pselect_before, int pselect_after, int observer_cpu,
+    long long at_us) {
+  int slot = atomic_fetch_add_explicit(&monitor->state_trace_count, 1,
+                                       memory_order_relaxed);
+  if (slot >= READINESS_MONITOR_STATE_TRACE_CAP)
+    return;
+  struct readiness_monitor_state_event *entry =
+      &monitor->state_trace[slot];
+  entry->at_us = at_us;
+  entry->polls = polls;
+  entry->tid = tid;
+  entry->target = target;
+  entry->state = (int)(unsigned char)state;
+  entry->target_last_cpu = target_last_cpu;
+  entry->gate_before = gate_before;
+  entry->gate_after = gate_after;
+  entry->pselect_before = pselect_before;
+  entry->pselect_after = pselect_after;
+  entry->observer_cpu = observer_cpu;
+}
+#endif
 
 static void readiness_monitor_state_flush(
     const struct readiness_block_monitor *monitor, int route_attempt) {
@@ -2464,23 +2534,29 @@ static void readiness_monitor_state_flush(
   for (int i = 0; i < count; i++) {
     const struct readiness_monitor_state_event *entry =
         &monitor->state_trace[i];
-    const char *target = entry->target ? "mprotect-helper" : "waiter";
+    const char *target = entry->target == 0 ? "waiter" :
+                         entry->target == 1 ? "mprotect-helper" :
+                                               "mmap-locker";
 #if defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET
-    if (!entry->target)
+    if (entry->target == 0)
       target = "pi-owner";
 #endif
     pr_info("COWSTATE attempt=%d target=%s tid=%d state=%d polls=%llu "
-            "gate=%d pselect_active=%d observer_cpu=%d at_us=%lld\n",
+            "target_last_cpu=%d gate=%d/%d pselect_active=%d/%d "
+            "observer_cpu=%d at_us=%lld\n",
             route_attempt, target, entry->tid, entry->state, entry->polls,
-            entry->gate, entry->pselect_active, entry->observer_cpu,
-            entry->at_us);
+            entry->target_last_cpu, entry->gate_before, entry->gate_after,
+            entry->pselect_before, entry->pselect_after,
+            entry->observer_cpu, entry->at_us);
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-    char detail[192];
+    char detail[224];
     snprintf(detail, sizeof(detail),
-             "target=%s,state=%d,polls=%llu,gate=%d,pselect_active=%d,"
-             "observer_cpu=%d",
-             target, entry->state, entry->polls, entry->gate,
-             entry->pselect_active, entry->observer_cpu);
+             "target=%s,state=%d,polls=%llu,target_last_cpu=%d,"
+             "gate=%d/%d,pselect_active=%d/%d,observer_cpu=%d",
+             target, entry->state, entry->polls, entry->target_last_cpu,
+             entry->gate_before, entry->gate_after,
+             entry->pselect_before, entry->pselect_after,
+             entry->observer_cpu);
     rmg_diag_checkpoint_text("readiness-monitor-state", entry->tid,
                              (unsigned long long)entry->at_us, detail);
 #endif
@@ -2865,7 +2941,12 @@ static void *readiness_block_monitor_thread(void *arg) {
     int schedstat_active_before = atomic_load_explicit(
         &monitor->pselect_active, memory_order_acquire);
 #endif
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+    int task_last_cpu = -1;
+    char task_state = readiness_task_state_cpu(fd, &task_last_cpu);
+#else
     char task_state = readiness_task_state(fd);
+#endif
 #if defined(RMG_DIAG_SCHEDSTAT_TRACE) && RMG_DIAG_SCHEDSTAT_TRACE
     int schedstat_active_after = atomic_load_explicit(
         &monitor->pselect_active, memory_order_acquire);
@@ -2882,7 +2963,9 @@ static void *readiness_block_monitor_thread(void *arg) {
         ? atomic_load_explicit(&monitor->pselect_active, memory_order_acquire)
         : 0;
 #endif
-#if defined(RMG_DIAG_READINESS_STATE_TRACE) || \
+#if (defined(RMG_DIAG_READINESS_STATE_TRACE) && \
+     (!defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) || \
+      !RMG_DIAG_COW_PER_SAMPLE_TRACE)) || \
     (defined(RMG_DIAG_SCHEDSTAT_TRACE) && RMG_DIAG_SCHEDSTAT_TRACE)
     int previous_state = last_state;
 #endif
@@ -2901,6 +2984,15 @@ static void *readiness_block_monitor_thread(void *arg) {
     }
 #endif
 #if defined(RMG_DIAG_READINESS_STATE_TRACE)
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+    if (polls == 1 || passive_gate_before || passive_gate_after ||
+        passive_active_before || passive_active_after) {
+      readiness_monitor_state_sample_mark(
+          monitor, 0, monitor->tid, task_state, polls, task_last_cpu,
+          passive_gate_before, passive_gate_after, passive_active_before,
+          passive_active_after, sched_getcpu(), passive_sample_at_us);
+    }
+#else
     if (polls == 1 || last_state != previous_state) {
       int gate = atomic_load_explicit(&monitor->trigger_gate,
                                       memory_order_acquire);
@@ -2911,16 +3003,47 @@ static void *readiness_block_monitor_thread(void *arg) {
                                    readiness_now_us());
     }
 #endif
+#endif
 #if defined(RMG_DIAG_PI_HELPER_STATE_TRACE_ACTIVE)
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+    int helper_last_cpu = -1;
+    int helper_gate_before = atomic_load_explicit(&monitor->trigger_gate,
+                                                  memory_order_acquire);
+    int helper_pselect_before = atomic_load_explicit(
+        &monitor->pselect_active, memory_order_acquire);
+    int helper_observer_cpu = sched_getcpu();
+    char helper_state = readiness_task_state_cpu(helper_fd,
+                                                 &helper_last_cpu);
+    int helper_gate_after = atomic_load_explicit(&monitor->trigger_gate,
+                                                 memory_order_acquire);
+    int helper_pselect_after = atomic_load_explicit(
+        &monitor->pselect_active, memory_order_acquire);
+    long long helper_sample_at_us = readiness_now_us();
+#else
     char helper_state = readiness_task_state(helper_fd);
+#endif
     if (atomic_load_explicit(&monitor->stop, memory_order_acquire))
       break;
     unsigned long long helper_polls = ++monitor->helper_polls;
+#if !defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) || \
+    !RMG_DIAG_COW_PER_SAMPLE_TRACE || \
+    (defined(RMG_DIAG_SCHEDSTAT_TRACE) && RMG_DIAG_SCHEDSTAT_TRACE)
     int previous_helper_state = monitor->helper_last_state;
+#endif
     monitor->helper_last_state =
         (int)(unsigned char)helper_state;
     if (helper_polls == 1)
       monitor->helper_first_state = monitor->helper_last_state;
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && RMG_DIAG_COW_PER_SAMPLE_TRACE
+    if (helper_polls == 1 || helper_gate_before || helper_gate_after ||
+        helper_pselect_before || helper_pselect_after) {
+      readiness_monitor_state_sample_mark(
+          monitor, 1, monitor->helper_tid, helper_state, helper_polls,
+          helper_last_cpu, helper_gate_before, helper_gate_after,
+          helper_pselect_before, helper_pselect_after, helper_observer_cpu,
+          helper_sample_at_us);
+    }
+#else
     if (helper_polls == 1 ||
         monitor->helper_last_state != previous_helper_state) {
       int gate = atomic_load_explicit(&monitor->trigger_gate,
@@ -2931,6 +3054,7 @@ static void *readiness_block_monitor_thread(void *arg) {
           monitor, 1, monitor->helper_tid, helper_state, helper_polls, gate,
           pselect_active, sched_getcpu(), readiness_now_us());
     }
+#endif
 #if defined(RMG_DIAG_LIVE_HELPER_SYSCALL_TRACE) && \
     RMG_DIAG_LIVE_HELPER_SYSCALL_TRACE
     int helper_trigger_gate = atomic_load_explicit(
@@ -2984,7 +3108,10 @@ static void *readiness_block_monitor_thread(void *arg) {
     if (passive_sample_due && passive_gate_before && passive_active_before &&
         passive_gate_after && passive_active_after) {
       int sampled_state = (int)(unsigned char)task_state;
+#if !defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) || \
+    !RMG_DIAG_COW_PER_SAMPLE_TRACE
       int previous_pselect_state = monitor->pselect_last_state;
+#endif
       unsigned long long pselect_sample = ++monitor->pselect_state_samples;
       int observer_cpu = sched_getcpu();
       if (pselect_sample == 1) {
@@ -2995,22 +3122,57 @@ static void *readiness_block_monitor_thread(void *arg) {
       monitor->pselect_last_state = sampled_state;
       monitor->pselect_last_sample_us = passive_sample_at_us;
       monitor->pselect_last_observer_cpu = observer_cpu;
+#if !defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) || \
+    !RMG_DIAG_COW_PER_SAMPLE_TRACE
       if (pselect_sample == 1 || sampled_state != previous_pselect_state) {
         readiness_monitor_state_mark(
             monitor, 0, monitor->tid, task_state, polls, passive_gate_after,
             passive_active_after, observer_cpu, passive_sample_at_us);
       }
+#endif
     }
 #endif
 #if defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && \
+    RMG_DIAG_COW_PER_SAMPLE_TRACE
+    int locker_last_cpu = -1;
+    int locker_gate_before = atomic_load_explicit(
+        &monitor->trigger_gate, memory_order_acquire);
+    int locker_pselect_before = atomic_load_explicit(
+        &monitor->pselect_active, memory_order_acquire);
+    int locker_observer_cpu = sched_getcpu();
+    char locker_state = readiness_task_state_cpu(locker_fd,
+                                                 &locker_last_cpu);
+    int locker_gate_after = atomic_load_explicit(
+        &monitor->trigger_gate, memory_order_acquire);
+    int locker_pselect_after = atomic_load_explicit(
+        &monitor->pselect_active, memory_order_acquire);
+    long long locker_sample_at_us = readiness_now_us();
+#else
     char locker_state = readiness_task_state(locker_fd);
+#endif
     if (atomic_load_explicit(&monitor->stop, memory_order_acquire))
       break;
     unsigned long long locker_polls = ++monitor->locker_polls;
+#if !defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) || \
+    !RMG_DIAG_COW_PER_SAMPLE_TRACE
     int previous_locker_state = monitor->locker_last_state;
+#endif
     monitor->locker_last_state = (int)(unsigned char)locker_state;
     if (locker_polls == 1)
       monitor->locker_first_state = monitor->locker_last_state;
+#if defined(RMG_DIAG_COW_PER_SAMPLE_TRACE) && \
+    RMG_DIAG_COW_PER_SAMPLE_TRACE
+    if (locker_polls == 1 || locker_gate_before || locker_gate_after ||
+        locker_pselect_before || locker_pselect_after) {
+      readiness_monitor_state_sample_mark(
+          monitor, 2,
+          atomic_load_explicit(&monitor->locker_tid, memory_order_acquire),
+          locker_state, locker_polls, locker_last_cpu, locker_gate_before,
+          locker_gate_after, locker_pselect_before, locker_pselect_after,
+          locker_observer_cpu, locker_sample_at_us);
+    }
+#else
     if (locker_polls == 1 ||
         monitor->locker_last_state != previous_locker_state) {
       int gate = atomic_load_explicit(&monitor->trigger_gate,
@@ -3018,11 +3180,12 @@ static void *readiness_block_monitor_thread(void *arg) {
       int pselect_active = atomic_load_explicit(&monitor->pselect_active,
                                                 memory_order_acquire);
       readiness_monitor_state_mark(
-          monitor, 1,
+          monitor, 2,
           atomic_load_explicit(&monitor->locker_tid, memory_order_acquire),
           locker_state, locker_polls, gate, pselect_active, sched_getcpu(),
           readiness_now_us());
     }
+#endif
     if (locker_state == 'D') {
       int gate = atomic_load_explicit(&monitor->trigger_gate,
                                       memory_order_acquire);

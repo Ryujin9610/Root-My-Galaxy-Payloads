@@ -7394,3 +7394,70 @@ The complete local RMG trace is retained at
 `build/cow-only-affinity-repro-20261129/run-result-20261129.log` (29,489 bytes;
 SHA-256
 `35FAB18AAC2111CBE8B727EEDAEBA8BB878F6FDEE0BB9A073A11D5542F922763`).
+
+### Per-sample CPU/state trace follow-up (2026-11-29)
+
+The next COW-only build added waiter state, `/proc/<tid>/stat` last-CPU,
+observer CPU, gate, and pselect-window fields to each sample. It retained the
+strict placement profile from the preceding run: parent mask `0xff`, waiter
+CPU 0, consumer CPU 5, mmap/mprotect helper CPU 4, observer CPU 1, a 512-MiB
+PTE region, the 75-microsecond mprotect delay, and the CPU 6/7 preflight. The
+artifact was
+`build/cow-per-sample-cpu-20261129/cve-2026-43499-app.so` (177,000 bytes;
+SHA-256
+`B5BB30CD00E254713B08EC15569568B66ACD266E38DD97864F7C3F2026BF617`). Its
+compile flags are recorded in
+`build/cow-per-sample-cpu-20261129/build-flags.txt`.
+
+The one RMG run passed preflight with parent mask `0xff` and verified the
+waiter, consumer, helper, and observer on CPUs 0, 5, 4, and 1 respectively.
+The trace contained 46 events with no truncation: 44 waiter samples and two
+mmap-locker state-transition samples. Every waiter sample reported state `82`
+(`R`), last CPU 0, and observer CPU 1. The gate and pselect window became
+active at poll 5; all subsequent recorded waiter samples remained runnable.
+The observer's separate passive summary counted 42 active samples and reported
+first and last waiter states `R`; the waiter proof remained
+`blocked_samples=0`.
+
+The mmap-locker sample used TID 25203, the same TID reported by the RMG
+mprotect-helper monitor. That thread was `R` at poll 1 and `D` at poll 47;
+the aggregate monitor counted one blocked sample and recorded the D-state at
+`6365270304` microseconds while the gate and pselect were active. Its wait
+channel was reported as the literal `0`, which did not identify a kernel wait
+site. The two state-transition events have `target_last_cpu=-1`: this build
+still used the older transition-only COW locker sampler, so it did not capture
+the helper's last CPU for each active poll. The waiter trace is per-sample;
+the helper trace is not.
+
+The run reached the COW readiness path but again did not qualify the waiter.
+It reported `readiness-cow walk calls=0 success=0`, return `118`, step 33,
+and unchanged waiter-field canary data. The pselect duration was 787
+microseconds and the mmap-locker interval was 7,162 microseconds; its two
+mprotect loop phases lasted 728 and 6,431 microseconds. The latter interval
+was substantially longer than the 1,373-microsecond interval in the previous
+strict-affinity run, so this is not a timing-matched reproduction even though
+the role placement matched. The overlay summary reported `blocked=0`,
+`sched=0/0`, and the pipe physical-RW/root summary reported `root=0`, with
+reads and writes unavailable. The payload's runtime guard kept CFI,
+physical-RW, and root-install paths disabled; `/dev/ksu` remained absent.
+RMG's generic result was status 1.
+
+Source review found why helper per-poll data was missing: the first
+per-sample implementation covered the waiter and an optional PI-helper trace,
+but this build did not enable that PI-helper compile flag. The COW-only profile
+monitors the same mmap/mprotect thread through the separate locker branch,
+which was still transition-only. I updated that COW locker branch to record
+last CPU, observer CPU, gate, pselect state, and timestamp on every
+active-window poll.
+The corrected candidate compiled successfully as
+`build/cow-per-sample-helper-cpu-20261129/cve-2026-43499-app.so` (177,208
+bytes; SHA-256
+`D884A86F07D56F8E003DCEB439121FDC4287C17AE00C94DEB080F6272D173DA2`). It
+retains the COW-only guard and does not enable scheduler/uclamp, CFI,
+physical-RW, or root stages. This corrected artifact has not been run on the
+phone yet.
+
+The original per-sample run log is retained locally at
+`build/cow-per-sample-cpu-20261129/run-result-20261129.log` (35,337 bytes;
+SHA-256
+`3DA80076C3D2330F33253E78D49F697F71F39726514ED32BB7CEF4BF52867C9E`).
