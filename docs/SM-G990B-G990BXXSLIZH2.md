@@ -6820,6 +6820,21 @@ the `rt_mutex` waiters tree. It does not establish how the low value entered
 that field, which lock object supplied it, or whether the source-level stale
 `pi_blocked_on` left by the `EDEADLK` rollback is the direct cause.
 
+The panic's `x23` value is `0xffffff8080fb9390`, exactly matching the
+`fake_lock` value recorded in the run's `fdset-preflight-want-lock-prio`
+checkpoint. The selected target profile sets `fake_lock = payload_base +
+LOCK_OFF`; its page-construction code seeds the fake lock's waiter-tree root
+and cached leftmost pointer to `fake_w0` (`fake_lock + 0x140`), and its owner
+to `fake_task | 1`. The faulting inlined `rt_mutex_top_waiter(lock)` is the
+`prerequeue_top_waiter` lookup before this iteration's `rt_mutex_dequeue()` and
+re-enqueue operations. Thus the scheduler walk reached the intended fake lock,
+but its cached leftmost pointer was already `0x2ad` at this lookup. The
+preflight validates the fdset result words, not the kernel-resident fake-lock
+fields; the crash occurred before the post-pselect `route_payload_canary()`
+could inspect the reclaimed payload. The run therefore does not reveal whether
+the field was seeded incorrectly, changed by the earlier `EDEADLK` rollback,
+or overwritten by another part of the reclaim/COW path.
+
 The source path for this guarded build calls `sched_setattr_tid_uclamp_nochange`
 only after the monitor samples the target in state `D`, confirms the route gate
 is open and `pselect_active` both before and after the sample, and confirms the
