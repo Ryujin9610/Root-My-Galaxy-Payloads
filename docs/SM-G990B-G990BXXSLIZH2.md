@@ -7659,8 +7659,49 @@ the screen hierarchy is
 `build/pi-trace-cow-only-20261129/rmg-result.xml` (SHA-256
 `DC12CC75AF13E6A1414DEFC9ED3B204373FF62B33AA84237F38019628D594477`).
 
-The next investigation should compare this successful owner-call timeline and
-observer-start window against the previous panic's pre-create window. The
-current result confirms that the trace can observe the blocked waiter and
-complete the COW overlay, but it does not identify the producer of the
-earlier malformed waiter or load KernelSU.
+#### Comparison with the earlier PI-futex panic
+
+The available timestamps are nearly identical through the COW setup:
+
+| Event | Earlier panic run | Traced COW-only run |
+| --- | ---: | ---: |
+| Owner-thread marker | 8980.644 (TID 11800) | 8261.912 (TID 21771) |
+| Owner-chain futex entry | Not recorded | 8261.914 (`FUTEX_LOCK_PI`, `f_pi_chain`) |
+| Route start | 8980.763 | 8262.030 |
+| COW setup complete | 8980.890 | 8262.154 |
+| Monitor-start marker | 8980.902 | 8262.166 |
+| Monitor-thread-start checkpoint | Not recorded | 8262.172 |
+| Outcome | Panic at 8980.910990 | Blocked waiter sampled at 8262.206; guarded stop at 8262.386 |
+
+In both runs, COW setup finished about 12 ms before the monitor-start marker.
+The panic occurred about 9 ms after that marker, while the successful run
+recorded the observer thread starting about 6 ms after it. This timing alone
+does not establish a monitor-thread-creation race. The panic report names PID
+11800, the same TID as the earlier owner-thread marker, and its stack is
+`futex_lock_pi` → `rt_mutex_cleanup_proxy_lock` → `remove_waiter` →
+`rt_mutex_adjust_prio_chain`. The failing task was therefore the PI-futex
+owner thread, not the observer thread.
+
+The earlier `pi-owner-thread` checkpoint was emitted before the thread's
+first `FUTEX_LOCK_PI` on `f_pi_target`, before it waited for `waiter_ready`,
+and before the later `FUTEX_LOCK_PI` on `f_pi_chain`. That build had PI call
+tracing disabled, so the kernel stack and TID do not identify which of those
+two user-space futex calls was active at the panic. The absence of a
+`readiness-monitor-thread-start` checkpoint only means no such record was
+durably written before the panic; it does not show that `pthread_create`
+caused the failure.
+
+In the successful run, explicit tracing places the `f_pi_chain` call at
+8261.914, before route start; it eventually returned `0` with `errno=0` at
+8269.916. The run therefore demonstrates that this owner-chain call can
+remain active while the readiness monitor samples a blocked waiter and still
+return normally. It does not explain why the earlier run panicked or prove
+that the same futex call was active then.
+
+The next useful diagnostic is to record separate entry and return
+checkpoints, including TID, futex address, return value, and errno, around
+both the `f_pi_target` and `f_pi_chain` lock calls. Keep the current COW-only
+guard and leave CFI, physical-RW, scheduler triggering, and root disabled
+until those records distinguish the failing call. This comparison identifies
+the PI-futex owner path as the immediate failure site but still does not
+identify what supplied the malformed waiter or load KernelSU.
