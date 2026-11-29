@@ -6965,12 +6965,13 @@ is zero by design, so the recorded `seed_ok=0` is not evidence that the mutex
 owner was zero. `prepare_skb_payload()` seeds the fake mutex owner at
 `LOCK_OFF+0x18` as `fake_task | 1`. The corrected source reads that field into
 `lock_owner`, reports the file-operations value separately as `fops_owner`,
-and numbers scanned chunks from zero. The corrected, not-yet-run artifact is
+and numbers scanned chunks from zero. The corrected artifact later used for
+the follow-up below is
 `build/raw-payload-snapshot-owner-fix-512m-20261129/rmg-raw-payload-snapshot-owner-fix-512m.so`
 (166,832 bytes; SHA-256
 `340d25653d43fa108ff8cf1b434c28f21a61d418887889fe8f29cc93fa326d42`). Its
 build flags set `RMG_DIAG_COW_PTE_MB=512` to match the earlier blocked-waiter
-run; it has not been staged on the phone or run.
+run. The staged app-private copy was hash-verified before the follow-up.
 
 The waiter did not reach the blocked state in this run. `pselect()` returned
 109 in 100 microseconds; the readiness monitor sampled 10 times with
@@ -7003,6 +7004,79 @@ saved locally as
 The run confirms stable waiter-tree and fake-waiter-lock words in the captured
 spans after reclaim and after pselect, but it does not show their values at a
 blocked waiter checkpoint, and the first build did not record the mutex owner.
-The next diagnostic needs the corrected owner capture and a wait-state window
-that actually observes the waiter in `D`; no second device attempt is included
-in this record.
+At that point, the next diagnostic needed the corrected owner capture and a
+wait-state window that actually observes the waiter in `D`. Those limitations
+were addressed by the single follow-up below; no further device attempt is
+included in that record.
+
+### Corrected owner capture and live blocked-waiter snapshot (2026-11-29)
+
+One follow-up used
+`build/raw-payload-snapshot-owner-fix-512m-20261129/rmg-raw-payload-snapshot-owner-fix-512m.so`
+(166,832 bytes; SHA-256
+`340d25653d43fa108ff8cf1b434c28f21a61d418887889fe8f29cc93fa326d42`). The
+artifact was built with `RMG_DIAG_COW_ONLY=1`, raw payload snapshots, durable
+logging, the passive COW observer, a 75-microsecond helper delay, and a
+512-MiB COW PTE region. The runtime validation explicitly reported
+`diagnostic=cow-only cfi_write_pipe_physrw_root=disabled`. RMG confirmed the
+local app-private candidate's hash before running it. The run record is
+`build/raw-payload-snapshot-owner-fix-512m-20261129/device-run.json` (SHA-256
+`2569f8e0486c830c759ceab83ce40381f03d4f74151966b174fe066a5ed323c7`), RMG
+history ID `6c2194cf-9daa-4faa-a2d4-572658c8e7bb`, on source commit
+`71d64337901bc28bca188660bb128b2a6a86b3e9`.
+
+RMG ran one attempt from 11:29:51 to 11:32:30 CET. Controlled order-3 seeding
+completed 128/128 sends; the controlled `mm_struct` group reached 34/34; and
+reclaim reached the raw readback. Each snapshot requested 16,777,216 bytes
+and returned 16,420,480 bytes: 501 of 512 scanned chunks, with the same
+3,712-byte tail reported by the canary. The canary reported zero changed
+chunks, zero lock changes, zero task PI changes, and `mutated=0`.
+
+The corrected header identified `fake_lock=ffffff80017f1390`,
+`fake_w0=ffffff80017f14d0`, `fake_task=ffffff80017f2380`, and expected mutex
+owner `ffffff80017f2381` (`fake_task | 1`). It captured three stages:
+`after-reclaim`, `pselect-blocked-no-sched`, and `after-pselect`. All 501 rows
+in the blocked-waiter stage were complete and matched the seeded `root` and
+`left` pointers, mutex `lock_owner`, separate zero `fops_owner`, fake waiter
+`w0_lock`, and `seed_ok=1`. In the other two stages, the history contained 501
+rows each and 500 complete matching rows; one row in each was cut off when a
+concurrent canary log line was inserted into the middle of the row (chunk 359
+after reclaim and chunk 43 after pselect). The incomplete rows do not change
+the result from the complete blocked-state snapshot.
+
+The passive monitor observed the waiter (TID 30323) in state `68` with
+`wchan=do_page_fault` while `pselect` was active (`live-first-D`, 66 polls,
+one blocked sample). The monitor sampled the `mprotect` helper 66 times and
+observed no blocked sample. The blocked sample's `wchan` read completed 81
+microseconds later. The route log reported `pselect_us=6023`,
+`blocked=1`, `sched=0/0`, `overlay=1`, and the expected waiter and fake-lock
+values in the overlay words. Pagemap changed from present/file-backed before
+`pselect` (`a100000000000000`) to present/anonymous afterward
+(`8100000000000000`); soft-dirty remained zero.
+
+The `calls=0 success=0 walk_us=0` and `readiness-cow cfi miss ... step=33`
+messages are the expected COW-only stop, not a failed CFI attempt. In
+`readiness_monitor_loop()`, the COW-only build captures the blocked snapshot,
+records that the scheduler setter was skipped, and continues without calling
+`sched_setattr`. The source then forces `route_signal=0` under
+`RMG_DIAG_COW_ONLY`, before the PI walk, CFI, physical read/write, or root
+stages. This run therefore validates the seeded mutex fields at the actual
+blocked-waiter checkpoint, but does not test whether the PI walk mutates them.
+
+RMG finished with `result=Failed`, status code 255, and `rootedInMillis=null`;
+the physical read/write summary remained `done=0 root=0 read_ok=0 write_ok=0`.
+The phone remained booted on the expected firmware and kernel, battery saver
+stayed off, and `/dev/ksu` and `/proc/ksu` remained absent. The boot-reason
+property still read `kernel_panic,null`, but uptime increased continuously
+through this attempt; the corresponding last-kmsg/dropbox boot entry was from
+the earlier 01:38 boot, not a new reboot during this run. Afterward, the RMG
+local-payload preference and its app-private `local-exploit.so` copy were
+cleared; the hash-verified candidate remains in Downloads and the local build
+directory.
+
+These data confirm the fake owner and pointers were correctly seeded at the
+blocked-state checkpoint. They do not explain the missing `/dev/ksu` node:
+the COW-only guard deliberately prevented the PI walk, CFI, physical
+read/write, and root stages. The next useful work is an offline source trace
+of the consumer/walk trigger and its timing. No second device attempt was
+made.
