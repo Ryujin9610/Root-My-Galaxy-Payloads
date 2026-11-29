@@ -7165,7 +7165,46 @@ recorded zero calls, so the proposed priority change was never applied. The
 separate owner-target run did successfully change a different thread while it
 slept in `S`; that control does not test the requeue waiter's stale chain.
 
-The existing evidence therefore confirms one successful uclamp-triggered
-call on the blocked waiter and invocation of the kernel PI-adjustment hook,
-but does not establish entry into or completion of `rt_mutex_adjust_prio_chain()`.
-No new device attempt was made during this log review.
+The existing evidence confirms one successful uclamp-triggered call on the
+blocked waiter and invocation of the kernel PI-adjustment hook. The matching
+priority-slot signature below further supports that the chain reached its
+waiter-requeue step, but does not prove it operated on the intended fake lock
+or changed the fake task's PI tree. No new device attempt was made during this
+log review.
+
+### Waiter priority gate and requeue signature (2026-11-29)
+
+A read-only ADB check of the connected phone's `/proc/config.gz` confirmed
+`# CONFIG_DEBUG_RT_MUTEXES is not set`, matching the available r9q defconfig.
+In that layout, `struct rt_mutex_waiter` places `task` at `0x30`, `lock` at
+`0x38`, and `prio` at `0x40`. The payload's pselect stack mapping uses those
+slots and seeds the priority slot with a pointer-like word rather than a
+scheduler priority.
+
+In the 2026-11-28 `uclamp-memorytrace` run, the intended word 3 was
+`0xffffff806d96a310` before the trigger and its low 32 bits became `0x78`
+after the successful setter call. The payload source identifies `0x78` as the
+expected `waiter->prio = task->prio` write at requeue step `[7]`. No-trigger
+controls retained their run-specific pointer sentinel in word 3: the
+2026-11-28 nice-step and 75-microsecond-delay runs and the 2026-11-29
+post-reclaim-refresh run all logged zero scheduler calls and unchanged word
+3. The trigger-correlated change is therefore evidence for the intended
+priority-slot write, rather than just a successful syscall counter.
+
+The seeded low word `0x6d96a310` is outside Linux's valid task-priority range
+(`0..139`); nice `0` under `SCHED_NORMAL` normally maps to priority `120`.
+Thus, if the live `pi_blocked_on` waiter actually overlays this slot, the
+priority-equality early return should not apply. This remains conditional on
+the runtime stack mapping, which the user-space trace cannot read directly.
+
+The unchanged payload canary does not rule out the requeue write. Its
+`mutated` result is based on lock A/B root and leftmost pointers and the fake
+task's PI-tree root and leftmost pointers. It reads some fake-waiter PI-node
+fields for reporting, but those fields do not affect the mutation result; it
+also does not compare the fake waiter's lock-tree node fields or priority
+against their seed values. A dequeue/re-enqueue could update waiter fields
+while leaving the root/leftmost values unchanged. The next source change
+should make the read-only canary report the fake waiter's full tree node,
+priority, task, and lock fields even when the root pointers match, so the next
+guarded record can distinguish a requeue write from a fake-lock/tree identity
+mismatch. Keep the stop before CFI, physical read/write, and root.
