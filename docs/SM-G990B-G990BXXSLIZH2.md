@@ -7455,9 +7455,75 @@ bytes; SHA-256
 `D884A86F07D56F8E003DCEB439121FDC4287C17AE00C94DEB080F6272D173DA2`). It
 retains the COW-only guard and does not enable scheduler/uclamp, CFI,
 physical-RW, or root stages. This corrected artifact has not been run on the
-phone yet.
+phone yet at the time of this entry; its run and resulting kernel panic are
+recorded below.
 
 The original per-sample run log is retained locally at
 `build/cow-per-sample-cpu-20261129/run-result-20261129.log` (35,337 bytes;
 SHA-256
 `3DA80076C3D2330F33253E78D49F697F71F39726514ED32BB7CEF4BF52867C9E`).
+
+### Corrected per-sample candidate run and kernel panic (2026-11-29)
+
+The corrected artifact above was imported into RMG Next as
+`rmg-cow-per-sample-helper-cpu-20261129.so`; its device-side SHA-256 matched
+the 177,208-byte local build
+(`D884A86F07D56F8E003DCEB439121FDC4287C17AE00C94DEB080F6272D173DA2`). RMG's
+run log explicitly reported `Using local payload` and the compiled guard
+`diagnostic=cow-only cfi_write_pipe_physrw_root=disabled`.
+
+The first launch stopped at the strict affinity preflight: Shizuku's inherited
+mask was `0x3f`, excluding CPUs 6 and 7. It reported status 42 before entering
+the exploit route. Power saving was off and CPUs 0-7 were online. A direct
+affinity change did not widen Shizuku's mask. For the approved run, four
+temporary CPU workers widened the Shizuku mask to `0xff`; they were stopped
+as soon as the payload passed preflight. The actual run then verified the
+parent mask `0xff`, CPUs 6 and 7 available, and the strict role pins: waiter
+0, consumer 5, mprotect helper 4, and observer 1.
+
+The payload entered controlled reclaim, created the 512-MiB COW region, and
+started the readiness monitor. Its durable checkpoint ends at
+`readiness-monitor-start` (`uptime=8980.902`); no per-sample `COWSTATE` events
+were saved. Just before this, the checkpoint recorded PI-owner TID 11800 using
+`FUTEX_LOCK_PI`, and a PI-requeue result of `ret=1 errno=35`. At uptime
+`8980.910990`, the kernel log placed CPU 0 in TID 11800 (`sh`) at
+`rt_mutex_adjust_prio_chain+0x878/0x890`. The stack continued through
+`remove_waiter`, `rt_mutex_cleanup_proxy_lock`, and `futex_lock_pi`; the kernel
+then reported `Kernel panic - not syncing: Fatal exception`. This occurred
+about 9 milliseconds after the readiness monitor started, before the new
+helper per-poll trace could produce samples. The log ties the failure to the
+kernel PI-futex cleanup path; the exact internal invariant or corrupted field
+is not identified by the retained trace.
+
+Android recorded boot reason `kernel_panic,bug` and rebooted automatically.
+The most recent prior panic in DropBox, at 14:05:53, has the same
+`rt_mutex_adjust_prio_chain+0x878/0x890` → `remove_waiter` →
+`rt_mutex_cleanup_proxy_lock` → `futex_lock_pi` stack, although its process was
+`libpoc64.so`. This matching stack signature shows that the PI-futex kernel
+failure is recurring across runs. The phone booted back into the same Android
+16 firmware and kernel. `/dev/ksu` was absent after reboot, so no root or
+KernelSU driver was obtained. The application processor temperature measured
+60.8 °C shortly after reconnect and later cooled to 21.4 °C; thermal status
+was 0 and the battery remained at 100%. No temporary CPU workers remained.
+
+The durable checkpoint is retained locally at
+`build/cow-per-sample-helper-cpu-20261129/run-checkpoint.log` (25,928 bytes;
+SHA-256
+`8D641B1063212AF60EC2E5B0DA0A033A528BBEA20B4120735840BD7EFC5A3F67`). The
+partial RMG screen log is
+`build/cow-per-sample-helper-cpu-20261129/run-result-partial-20261129.log`
+(8,152 bytes; SHA-256
+`2192F0C230FCEF4D818C1A48C62BD646258CBA636F475A5463938DF05B5A2FCB`). The
+kernel panic record extracted from Android DropBox is
+`build/cow-per-sample-helper-cpu-20261129/last-kmsg-20261129-163614.txt`
+(135,799 bytes; SHA-256
+`B3AFAA17A262746F992883428DC52C139CF6C32F9CCF8C6036DC504CECB80B66`). The
+earlier matching record is
+`build/cow-per-sample-helper-cpu-20261129/previous-last-kmsg-20261129-140553.txt`
+(135,757 bytes; SHA-256
+`9E0AFB5C1FB52CAC03906CBCFE10F0D0F1F5623C3EC425B8BE2B72D2D27A41E2`).
+
+Do not repeat the same profile unchanged. The next source-level investigation
+should focus on the `FUTEX_LOCK_PI` owner-chain cleanup and compare its state
+with the earlier matching panic before another phone run; this attempt did
+not reach the waiter/helper sampling window.
