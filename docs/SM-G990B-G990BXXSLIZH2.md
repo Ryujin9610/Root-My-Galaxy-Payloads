@@ -7858,6 +7858,53 @@ Its build flags and script are in the same directory. Binary string inspection
 found the `selected_roles` preflight log and no fixed “requires allowed CPUs 6
 and 7” failure message.
 
-This validates the source configuration and build only. The candidate has not
-been staged on the phone or run, so runtime role selection and the COW route
-remain unverified.
+The source configuration and build are validated. Runtime results for this
+candidate are recorded below.
+
+#### Role-aware COW runtime attempt (2026-11-29)
+
+The 179,232-byte candidate was selected in RMG as the local payload and run
+once from the `r9q-G990BXXSLIZH2` support profile. Its SHA-256 is
+`EAA3B712449F676878A95CEF8719A25B5CBF7F5E77582C06EE672AED74FC17C5`.
+RMG's history attributes the run to
+`Ryujin9610/Root-My-Galaxy-Payloads @ r9q-g990b-lizh2 @ 852b1d8` and records
+`Failed`, started at 21:37:20 and completed at 21:42:43 local time. No flash
+or second run was performed.
+
+RMG's saved output names the local file
+`rmg-cow-dynamic-role-aware-preflight-20261129.so` and reports
+`diagnostic=cow-only` with `cfi_write_pipe_physrw_root=disabled`. It also
+downloaded and prepared the KernelSU service before running. The later log
+line `payload origin=downloaded` conflicts with the explicit `Using local
+payload` message; the meaning of that origin field remains unresolved.
+
+The role-aware preflight passed using the observed parent mask `0x3f`
+(CPUs 0–5). It selected waiter CPU 0, consumer CPU 5, helper CPU 4, and
+observer CPU 1. Each strict pin check passed, and affinity was restored and
+verified as `0x3f`. CPUs 6 and 7 were unavailable but were not required by
+this preflight. The COW run then logged a successful order-3 UNMOVABLE seed
+and controlled `mm` allocation groups through group attempt 60. The last
+retained payload line is `controlled mm group attempt=60` with base
+`ffffff8139fa8000`, slot 26, count 1/34; no payload completion or KernelSU
+load result was logged.
+
+ADB disconnected and reconnected during the run. After reconnect, the phone
+reported `ro.boot.bootreason=kernel_panic,bug`, while `sys.boot_completed`
+was `1`; this confirms the diagnostic ended in a kernel-panic reboot. The
+phone returned on Android 16 build `G990BXXSLIZH2`, kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`, with power saving off. `/dev/ksu`
+and `/proc/ksu` were absent and RMG Home reported KernelSU as not loaded.
+
+The combined RMG log prints `exploit route=default attempts=24`, followed by
+the payload's `preload supervisor attempts=1` and `exploit attempt=1/1`.
+These counters differ in scope and the runner's `attempts=24` value remains
+unexplained; only one RMG run was launched. The shell user could not read
+`/sys/fs/pstore` or `/proc/last_kmsg` (`Permission denied`), so the panic site
+and kernel stack trace could not be recovered. Do not infer a precise fault
+from the last userspace allocation message alone.
+
+Captured run evidence is in
+`build/cow-dynamic-role-aware-preflight-20261129/one-shot-run/`: the RMG
+history log, post-reboot status, and history screenshot. The large
+pre-reboot logcat tail is retained locally and should not be published because
+it contains unrelated device activity.
