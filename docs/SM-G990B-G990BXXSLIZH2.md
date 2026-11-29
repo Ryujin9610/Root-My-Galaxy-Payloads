@@ -7481,19 +7481,52 @@ as soon as the payload passed preflight. The actual run then verified the
 parent mask `0xff`, CPUs 6 and 7 available, and the strict role pins: waiter
 0, consumer 5, mprotect helper 4, and observer 1.
 
-The payload entered controlled reclaim, created the 512-MiB COW region, and
-started the readiness monitor. Its durable checkpoint ends at
-`readiness-monitor-start` (`uptime=8980.902`); no per-sample `COWSTATE` events
-were saved. Just before this, the checkpoint recorded PI-owner TID 11800 using
-`FUTEX_LOCK_PI`, and a PI-requeue result of `ret=1 errno=35`. At uptime
-`8980.910990`, the kernel log placed CPU 0 in TID 11800 (`sh`) at
-`rt_mutex_adjust_prio_chain+0x878/0x890`. The stack continued through
-`remove_waiter`, `rt_mutex_cleanup_proxy_lock`, and `futex_lock_pi`; the kernel
-then reported `Kernel panic - not syncing: Fatal exception`. This occurred
-about 9 milliseconds after the readiness monitor started, before the new
-helper per-poll trace could produce samples. The log ties the failure to the
-kernel PI-futex cleanup path; the exact internal invariant or corrupted field
-is not identified by the retained trace.
+The payload entered controlled reclaim and created the 512-MiB COW region. Its
+last durable checkpoint is `readiness-monitor-start` at uptime `8980.902`, and
+no per-sample `COWSTATE` events were saved. Source review shows this checkpoint
+is written immediately before `pthread_create(&block_monitor, ...)`; it records
+the point just before attempting to create the observer, not proof that the
+observer thread had started. The checkpoint also recorded PI-owner TID 11800
+and `FUTEX_CMP_REQUEUE_PI` as `ret=-1 errno=35` (`EDEADLK`). At uptime
+`8980.910990`, about 8.1 ms after that pre-create marker, the kernel log placed
+CPU 0 in TID 11800 (`sh`) at `rt_mutex_adjust_prio_chain+0x878/0x890`. The stack
+continued through `remove_waiter`, `rt_mutex_cleanup_proxy_lock`, and
+`futex_lock_pi`; the kernel then reported
+`Kernel panic - not syncing: Fatal exception`. The helper per-poll trace
+produced no samples before the panic.
+
+Source tracing separates the two PI-futex operations. In
+`src/targets/r9q-G990BXXSLIZH2/port/main.c`, `owner_thread()` first locks
+`f_pi_target`, waits until the waiter is ready, then attempts a second
+`FUTEX_LOCK_PI` on `f_pi_chain`. The waiter owns that chain lock before it
+enters `FUTEX_WAIT_REQUEUE_PI`. The main route waits for both the waiter and
+owner to reach their ready states before it calls `FUTEX_CMP_REQUEUE_PI`; on
+`EDEADLK`, it sends `SIGUSR1` to the waiter TID. The checkpoint identifies the
+signal-handler thread as TID 11799, distinct from the panicking owner TID
+11800. Given this ordering and the kernel stack's `futex_lock_pi` frame, the
+panic is in the owner's separate PI-lock attempt, most consistently its
+chain-lock call. The logged `CMP_REQUEUE_PI` result is not the return value of
+the panicking thread's syscall.
+
+In the matching Samsung 5.4.289 `kernel/futex.c` and
+`kernel/locking/rtmutex.c` sources, `futex_lock_pi()` enters
+`rt_mutex_cleanup_proxy_lock()` if proxy-lock setup returns an error or a
+blocked proxy-lock wait fails. Cleanup calls `remove_waiter()` when the caller
+did not acquire the mutex, and that path may walk the owner's PI chain through
+`rt_mutex_adjust_prio_chain()`. The owner call has no timeout, and the recorded
+`SIGUSR1` targets TID 11799 rather than TID 11800. This makes an unexpected
+proxy-lock/deadlock result or invalid PI-chain state the leading explanation,
+but the return value from TID 11800's `FUTEX_LOCK_PI` was not recorded, so the
+exact trigger remains unproven. The prior panic dump has the same function
+offsets (`rt_mutex_adjust_prio_chain+0x878`, LR `+0x108`) and call frames, but
+belongs to a different userspace process; this supports a recurring kernel
+PI-chain cleanup failure rather than a COW-observer-specific failure.
+
+The extracted `rt_mutex_adjust_prio_chain()` body contains no direct `BUG()`
+call. The source archive does not include a matching `vmlinux`, `.config`, or
+`System.map`, so the exact instruction at `+0x878` and the internal invariant
+that trapped remain unresolved. A matching symbolized kernel image or build
+artifacts are needed before assigning that address to a source line.
 
 Android recorded boot reason `kernel_panic,bug` and rebooted automatically.
 The most recent prior panic in DropBox, at 14:05:53, has the same
@@ -7523,7 +7556,7 @@ earlier matching record is
 (135,757 bytes; SHA-256
 `9E0AFB5C1FB52CAC03906CBCFE10F0D0F1F5623C3EC425B8BE2B72D2D27A41E2`).
 
-Do not repeat the same profile unchanged. The next source-level investigation
-should focus on the `FUTEX_LOCK_PI` owner-chain cleanup and compare its state
-with the earlier matching panic before another phone run; this attempt did
-not reach the waiter/helper sampling window.
+Do not repeat the same profile unchanged. The next investigation should obtain
+matching kernel symbols or binary artifacts and resolve the instruction at
+`rt_mutex_adjust_prio_chain+0x878`; the current attempt did not reach the
+waiter/helper sampling window.
