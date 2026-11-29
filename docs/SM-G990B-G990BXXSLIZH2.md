@@ -7946,3 +7946,39 @@ Captured run evidence is in
 history log, post-reboot status, history screenshot, and durable checkpoint
 copy. The bugreport and large logcat tail are retained locally and should not
 be published because they contain unrelated device activity.
+
+#### Monitor-only thread startup probe (2026-11-29)
+
+To isolate the passive monitor's basic startup operations from the COW route,
+a standalone probe was built with NDK r27c for Android API 35 and run once
+through ADB as the non-root shell user. The 11,792-byte binary is
+`build/cow-dynamic-role-aware-preflight-20261129/rmg-monitor-probe` (SHA-256
+`8CF13E60EEAAEEEB2A8F5CA107AF600DDD28426611890593552D0CA8048C4A42`). It
+creates one pthread, checks and widens its inherited CPU affinity, pins the
+monitor to CPU 1, opens and reads the waiter's own
+`/proc/self/task/<tid>/stat`, signals readiness, joins the thread, and restores
+the main thread's original affinity. It does not invoke RMG, create the 512-MiB
+COW mapping, execute the exploit, or load KernelSU.
+
+Every operation passed. The parent mask was `0x3f`; the main thread pinned to
+CPU 0, and the new thread inherited mask `0x1`. Widening succeeded and exposed
+six allowed CPUs (`0x3f`), including helper CPU 4. Pinning the monitor to CPU 1
+succeeded with effective mask `0x2`, and `sched_getcpu()` returned 1. Opening
+the task-stat file succeeded and read 128 bytes. The ready handoff, join, and
+restoration to mask `0x3f` all completed; the process exited with status 0.
+
+Afterward `sys.boot_completed` remained `1`, uptime had advanced by about 20
+seconds, and the phone had not rebooted. `ro.boot.bootreason` still reported
+`kernel_panic,bug` from the earlier COW run; `/dev/ksu` remained absent. The
+probe therefore shows that ordinary pthread creation, this affinity sequence,
+and same-process task-stat access work in an ADB-shell process on this boot.
+It makes a generic failure in any one of those operations less likely, but
+does not reproduce RMG's process context, 512-MiB COW setup, or timing and
+cannot identify the earlier panic's cause.
+
+The next useful source instrumentation is to record the `pthread_create()`
+return value and each monitor setup result in the existing durable COW
+checkpoint stream. This will show whether the real payload reaches monitor
+thread entry and which operation completes immediately before any new failure.
+The one-run stdout and pulled checkpoint are retained locally under
+`build/cow-dynamic-role-aware-preflight-20261129/`; they are not committed.
