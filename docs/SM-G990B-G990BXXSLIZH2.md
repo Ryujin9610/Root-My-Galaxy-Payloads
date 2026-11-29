@@ -8022,7 +8022,7 @@ retains the 512-MiB COW-only diagnostic profile; CFI, physical read/write,
 root, and KernelSU loading are disabled. The build includes the controlled-mm
 substage trace as well as durable monitor checkpoints. The binary contains
 the post-reclaim refresh, helper-refresh, and monitor-create checkpoint
-markers. This candidate has been built only; it has not been installed or run.
+markers. Its first device run is recorded below.
 
 For the reliability question, the record contains at least one earlier run
 with a confirmed `uid=2000->0` transition and `root=1`. The later COW-only
@@ -8033,3 +8033,52 @@ other Samsung devices. The changing scheduler mask is a concrete source of
 flakiness in this COW route; the new refresh addresses that specific failure
 mode, but its effect on full exploit reliability still needs a controlled
 same-build run series.
+
+#### Dynamic-role COW-only runtime attempt (2026-11-29)
+
+The 190,704-byte candidate above was selected through RMG's local-payload
+settings and run once from the exact `r9q-G990BXXSLIZH2` profile, with battery
+saver off. The device was the expected SM-G990B / Android 16 / kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`. The copied binary's SHA-256 matched
+the local build:
+`0DC21D906491FE1E749CEBBBDEF485DB7EDE3FFD967DBE2812E8E1C8FBAB625D`.
+
+The controlled-mm scan ended after 118.2 seconds with four candidate groups
+and one selected. The post-reclaim role refresh selected helper CPU 4 and
+consumer CPU 5. At monitor startup, the live allowed mask was decimal 239
+(`0xef`, CPUs 0–3 and 5–7), so CPU 4 was no longer available. The new fallback
+changed the helper from CPU 4 to CPU 6 while retaining consumer CPU 5. The
+observer pinned successfully to CPU 1 (effective mask `0x2`); the monitor and
+mmap-locker both reached their ready checkpoints. This confirms the dynamic
+CPU-role refresh handled the mask change that caused the prior `ENODEV`.
+
+The guarded route stopped at `readiness-cow-only-stop-before-cfi` with
+attempt/route status 33, as configured for this COW-only diagnostic. CFI,
+physical read/write, root, and KernelSU loading remained disabled. RMG rendered
+the nonzero diagnostic exit as “Failed at: Running kernel exploit” with outer
+code 255; that screen does not mean a root attempt was made.
+
+There is an RMG log-label discrepancy to keep in view: the Settings import
+dialog displayed
+`rmg-cow-monitor-startup-dynamic-refresh-20261129.so`, while the Install
+screen's captured output named the earlier
+`rmg-pi-fops-readback-only-20261127.so` and labeled it
+`diagnostic=fops-readback-only`. The durable trace contains this build's
+unique `cow-role-post-reclaim-pass` and
+`readiness-observer-helper-refresh` stages, so the updated source path did
+execute; the app's displayed payload label remains stale or otherwise
+unresolved. Do not use that label as proof of which binary ran.
+
+The phone stayed booted. Its uptime advanced continuously from about 2,335 to
+2,570 seconds, `sys.boot_completed` remained `1`, and power saver remained
+off. `ro.boot.bootreason=kernel_panic,bug` was the prior boot reason; there was
+no new reboot during this attempt. `/dev/ksu` and `/proc/ksu` remained absent,
+as expected because root and KernelSU loading were disabled.
+
+The 45,222-byte durable checkpoint copy is
+`build/cow-monitor-startup-dynamic-refresh-20261129/one-shot-run/rmg-pipe-oracle-checkpoint.log`
+(SHA-256
+`EF0A64096ED1D02A0EAE637D3180AF5FC0E13C53C9CC37DC4E33A2BF7F4DE509`). The
+RMG result screenshot and UI dump are in the same local build directory. They
+are not committed. This run validates the CPU-role refresh, but it does not
+measure full exploit/root reliability or KernelSU availability.
