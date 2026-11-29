@@ -7730,3 +7730,45 @@ enabled. The artifact is
 `2C0B66935C5D986C0A6BE2D1F6B12E7BB0494E2410404E49312E993F0470AB04`).
 Compilation succeeded with only unused-function warnings from diagnostic
 build sections.
+
+#### Runtime COW role-selection attempt (2026-11-29)
+
+The 179,296-byte dynamic-role build was staged at
+`/sdcard/Download/rmg-cow-dynamic-big-role-trace-20261129.so`; its
+on-device SHA-256 matched the local build
+`2C0B66935C5D986C0A6BE2D1F6B12E7BB0494E2410404E49312E993F0470AB04`.
+RMG Settings showed this filename as the active local payload, and the run
+log reported `Using local payload`. A later wrapper line said
+`payload origin=downloaded`, which conflicts with the filename selection and
+the build-specific diagnostic output; treat that origin label as ambiguous
+until its meaning is traced in RMG.
+
+The payload's CPU preflight read an effective parent affinity mask of
+`0x6f` (CPUs 0–3, 5, and 6). The dynamic selector chose helper CPU 5 and
+consumer CPU 6. The waiter, consumer, helper, and observer exact-pin checks
+all passed. The separate COW prerequisite check then found CPU 6 allowed
+but CPU 7 unavailable, so it stopped before the exploit route with internal
+status 42. RMG showed its outer code 255. The `attempts=24` line is the
+runner configuration; the payload log confirms this was `exploit attempt
+1/1`, and no second payload attempt followed.
+
+This was a preflight-only result, not a kernel-exploit attempt. The phone
+remained booted on the same firmware and kernel, power saving was off, CPUs
+0–7 were online, and `/dev/ksu` and `/proc/ksu` remained absent. A read of
+the Shizuku service process earlier in the same session showed mask `0xff`,
+while this payload parent reported `0x6f`; the process-affinity difference
+is the next issue to investigate. Keep the CPU 6/7 gate until its
+prerequisite is understood.
+
+The captured RMG UI hierarchy is
+`build/cow-dynamic-big-role-trace-20261129/rmg-result.xml` (24,059 bytes;
+SHA-256
+`32881230F081181F5F7C033BF2F89C06530EBC4DD8105F46B5F9E4306B24DF8F`).
+Extracted visible run text is
+`build/cow-dynamic-big-role-trace-20261129/rmg-result-log.txt` (7,647
+bytes; SHA-256
+`328E3866555A99499FD68E5ABD0742C231F3C8D0A4374ACAA0B69BB8D7A9B5C7`),
+and the post-run handset state is
+`build/cow-dynamic-big-role-trace-20261129/device-after-run.txt` (317
+bytes; SHA-256
+`7EDB3BB54CFEBF21D28E7BDBB2AF7B672AEBE59AF2E6367CAF8635223003BD32`).
