@@ -6966,9 +6966,11 @@ owner was zero. `prepare_skb_payload()` seeds the fake mutex owner at
 `LOCK_OFF+0x18` as `fake_task | 1`. The corrected source reads that field into
 `lock_owner`, reports the file-operations value separately as `fops_owner`,
 and numbers scanned chunks from zero. The corrected, not-yet-run artifact is
-`build/raw-payload-snapshot-owner-fix-20261129/rmg-raw-payload-snapshot-owner-fix.so`
+`build/raw-payload-snapshot-owner-fix-512m-20261129/rmg-raw-payload-snapshot-owner-fix-512m.so`
 (166,832 bytes; SHA-256
-`11c7f1008f0e070752cadcfc47f53d99a5e0b8eda2e71b1f24e035072b63c7f5`).
+`340d25653d43fa108ff8cf1b434c28f21a61d418887889fe8f29cc93fa326d42`). Its
+build flags set `RMG_DIAG_COW_PTE_MB=512` to match the earlier blocked-waiter
+run; it has not been staged on the phone or run.
 
 The waiter did not reach the blocked state in this run. `pselect()` returned
 109 in 100 microseconds; the readiness monitor sampled 10 times with
@@ -6981,6 +6983,15 @@ present/file-backed to present/anonymous, while the route summary recorded
 intentionally provides no root stage; no KernelSU module was loaded. The local
 payload override was cleared afterward so a future normal run does not select
 this diagnostic automatically.
+
+The source calls `readiness_pselect_asm(PSELECT_ROUTE_NFDS, NULL, cow_out,
+NULL)`, and this call returned 109 in 100 microseconds. This is consistent with
+the monitor's `R` samples: the call returned ready descriptors without a
+sustained blocked interval. The preceding panic candidate reported a 512-MiB
+PTE region, while RMG configured this run for 64 MiB; timing comparisons are
+therefore confounded by that runtime-size change. A future capture should use
+the corrected owner field and match the earlier 512-MiB timing configuration
+while retaining the COW-only stop before `sched_setattr`.
 
 After the attempt, ADB still reported `sys.boot_completed=1`; the phone did not
 reboot or panic again, and battery saver remained off. The boot-reason property
