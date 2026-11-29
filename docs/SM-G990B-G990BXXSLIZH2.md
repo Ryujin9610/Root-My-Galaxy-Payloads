@@ -8094,3 +8094,34 @@ show the previous attempt. The later History detail screenshot and UI dump
 above. These local captures are not committed. This run validates the CPU-role
 refresh, but it does not measure full exploit/root reliability or KernelSU
 availability.
+
+#### Source review: CPU-role refresh integration (2026-11-30)
+
+The PI route already has a dynamic helper/consumer selector. With
+`RMG_DIAG_PI_STRICT_PLACEMENT` and `RMG_DIAG_PI_DYNAMIC_BIG_ROLES`, it probes
+the waiter, observer, helper, and consumer pins, restores the caller's
+affinity, refreshes roles after reclaim before creating route workers, and
+checks placement again before `CMP_REQUEUE_PI`. These checks are fail-closed.
+The passive-observer helper fallback is a separate path in `fops.c`; it
+selects from the observer's live allowed mask and updates the shared dynamic
+helper CPU. Its relationship to the active route worker must be reviewed
+before reusing it in a root-capable payload.
+
+Those PI flags cannot be enabled unchanged for the full route. In
+`common.h`, `RMG_DIAG_PI_DYNAMIC_BIG_ROLES` requires strict PI placement, while
+strict PI placement requires the diagnostic trace, passive observer,
+PI-probe-only, uclamp-trigger-only, FOPS-readback-only, consumer-affinity, and
+durable-log configuration. Its compile-time guard rejects the COW-only,
+physrw-oracle, pipe-handoff, controlled-reclaim, load-only, CFI-only, and
+fdset-only route combinations. Separately,
+`RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT` is explicitly restricted to COW-only mode.
+Therefore neither tested diagnostic candidate can be made root-capable by
+changing a build flag.
+
+The next source change should expose the validated role selection and exact
+pin checks through a narrowly scoped route-level placement option. It should
+retain the current role-distinctness and restore checks and stop before the
+trigger whenever any requested role cannot be verified. The existing reclaim,
+pipe-page identity, marker-correlation, scratch physical-read/write, CFI, and
+root gates must remain unchanged. This review made no source-code change and
+did not build or run a payload.
