@@ -7197,14 +7197,53 @@ Thus, if the live `pi_blocked_on` waiter actually overlays this slot, the
 priority-equality early return should not apply. This remains conditional on
 the runtime stack mapping, which the user-space trace cannot read directly.
 
-The unchanged payload canary does not rule out the requeue write. Its
-`mutated` result is based on lock A/B root and leftmost pointers and the fake
-task's PI-tree root and leftmost pointers. It reads some fake-waiter PI-node
-fields for reporting, but those fields do not affect the mutation result; it
-also does not compare the fake waiter's lock-tree node fields or priority
-against their seed values. A dequeue/re-enqueue could update waiter fields
-while leaving the root/leftmost values unchanged. The next source change
-should make the read-only canary report the fake waiter's full tree node,
-priority, task, and lock fields even when the root pointers match, so the next
-guarded record can distinguish a requeue write from a fake-lock/tree identity
-mismatch. Keep the stop before CFI, physical read/write, and root.
+At the time of this review, the unchanged payload canary did not rule out the
+requeue write. Its `mutated` result was based on lock A/B root and leftmost
+pointers and the fake task's PI-tree root and leftmost pointers. It read some
+fake-waiter PI-node fields for reporting, but those fields did not affect the
+mutation result; it also did not compare the fake waiter's lock-tree node
+fields or priority against their seed values. A dequeue/re-enqueue could
+update waiter fields while leaving the root/leftmost values unchanged. The
+follow-up change below adds those comparisons and keeps the diagnostic stop
+before CFI, physical read/write, and root.
+
+### Full fake-waiter canary and guarded build (2026-11-29)
+
+`route_payload_canary()` now captures both fake waiters' full `tree_entry` and
+`pi_tree_entry` nodes, plus task, lock, priority, and deadline. The raw payload
+snapshot records those fields for every payload chunk. Its `seed_ok` value
+checks the expected lock layout and waiter fields written by the payload
+builder and `put_fake_waiter()`; for the dual-lock payload, that includes B's
+red `parent_color=1`, the B lock pointer, and its seeded PI-tree links. The
+compact kernel-log sample contains the first chunk and up to seven changed
+chunks. The `mutated` result and
+per-field counters now include changes to either waiter's nodes and identity
+fields, so a waiter requeue can be visible even if lock roots and the fake
+task's PI-tree roots stay unchanged.
+
+The updated source compiled for the app target with Android NDK r27c
+(`27.2.12479018`). The seed-snapshot profile uses `RMG_DIAG_COW_ONLY=1`,
+`RMG_DIAG_RAW_PAYLOAD_SNAPSHOT=1`, `RMG_DIAG_DURABLE_LOG=1`,
+`RMG_DIAG_COW_TRACE=1`, `RMG_DIAG_PASSIVE_COW_OBSERVER=1`,
+`RMG_DIAG_COW_MPROTECT_DELAY_USEC=75`, and `RMG_DIAG_COW_PTE_MB=512`. Its
+artifact is `build/canary-waiter-fields-20261129/cve-2026-43499-app.so`
+(168,928 bytes; SHA-256
+`E673FDDCD2C3DF4FC43311BB0030D829AABBD382717E92A813CFB9E6DC516A6A`). The
+raw-snapshot compile guard requires COW-only mode and rejects scheduler/uclamp
+and CFI triggers, so this profile is for validating the seeded layouts, not
+observing a post-trigger requeue.
+
+A separate trigger profile was compiled without raw-snapshot mode, using
+`RMG_DIAG_PI_PROBE_ONLY=1`, `RMG_DIAG_UCLAMP_TRIGGER_ONLY=1`,
+`RMG_DIAG_FOPS_READBACK_ONLY=1`, `RMG_DIAG_PI_HELPER_STATE_TRACE=1`,
+`RMG_DIAG_COW_TRACE=1`, `RMG_DIAG_COW_SEND_TRACE=1`,
+`RMG_DIAG_PASSIVE_COW_OBSERVER=1`, `RMG_DIAG_COW_CONSUMER_AFFINITY=1`,
+`RMG_DIAG_PASSIVE_COW_HELPER_CORE=4`, `RMG_DIAG_DURABLE_LOG=1`, and
+`RMG_DIAG_COW_PTE_MB=512`. Its artifact is
+`build/canary-waiter-fields-pi-uclamp-20261129/cve-2026-43499-app.so`
+(159,800 bytes; SHA-256
+`1A5F041721DCEB9EB555FDDC321FEDE4DBF6D5133D390ED575DB44D142860D0A`). Binary
+inspection confirmed the full waiter-field canary log format and explicit
+guards refusing the physical-RW/root and Android root-install stages. Both
+builds completed with unused-helper/variable warnings only. Neither artifact
+has been installed or run; there is no new device evidence.

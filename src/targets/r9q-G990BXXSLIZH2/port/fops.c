@@ -413,7 +413,7 @@ static int route_payload_canary(const char *stage) {
   }
 #if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
     RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
-  size_t row_capacity = ((size_t)n / ORDER3_SIZE + 1) * 256 + 512;
+  size_t row_capacity = ((size_t)n / ORDER3_SIZE + 1) * 768 + 512;
   char *rows = malloc(row_capacity);
   size_t rows_len = 0;
   if (rows) {
@@ -438,44 +438,129 @@ static int route_payload_canary(const char *stage) {
   size_t lock_a_changed_chunks = 0;
   size_t lock_b_changed_chunks = 0;
   size_t task_pi_changed_chunks = 0;
+  size_t waiter_a_tree_changed_chunks = 0;
+  size_t waiter_a_pi_changed_chunks = 0;
+  size_t waiter_a_identity_changed_chunks = 0;
+  size_t waiter_a_prio_changed_chunks = 0;
+  size_t waiter_b_tree_changed_chunks = 0;
+  size_t waiter_b_pi_changed_chunks = 0;
+  size_t waiter_b_identity_changed_chunks = 0;
+  size_t waiter_b_prio_changed_chunks = 0;
+  size_t waiter_field_samples_logged = 0;
   for (size_t pos = 0; pos + ORDER3_SIZE <= (size_t)n; pos += ORDER3_SIZE) {
     chunks_scanned++;
     const unsigned char *c = buf + pos;
     uint64_t lock_root = 0, lock_left = 0, pi_root = 0, pi_left = 0;
     uint64_t fops_owner = 0, llseek = 0;
-    uint64_t waiter_pc = 0, waiter_right = 0;
+    uint64_t waiter_tree_pc = 0, waiter_tree_right = 0, waiter_tree_left = 0;
+    uint64_t waiter_pi_pc = 0, waiter_pi_right = 0, waiter_pi_left = 0;
+    uint64_t waiter_task = 0, waiter_lock = 0, waiter_deadline = 0;
+    uint32_t waiter_prio = 0;
 #if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
     RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
-    uint64_t lock_owner = 0, waiter_lock = 0;
+    uint64_t lock_owner = 0;
 #endif
-    uint64_t lockb_root = 0, lockb_left = 0, waiterb_pc = 0;
+    uint64_t lockb_root = 0, lockb_left = 0;
+    uint64_t waiterb_tree_pc = 0, waiterb_tree_right = 0, waiterb_tree_left = 0;
+    uint64_t waiterb_pi_pc = 0, waiterb_pi_right = 0, waiterb_pi_left = 0;
+    uint64_t waiterb_task = 0, waiterb_lock = 0, waiterb_deadline = 0;
+    uint32_t waiterb_prio = 0;
     memcpy(&lock_root, c + LOCK_OFF + 0x08, 8);
     memcpy(&lock_left, c + LOCK_OFF + 0x10, 8);
     memcpy(&pi_root, c + FAKE_TASK_OFF + FAKE_TASK_PI_WAITERS_OFF, 8);
     memcpy(&pi_left, c + FAKE_TASK_OFF + FAKE_TASK_PI_WAITERS_OFF + 0x08, 8);
     memcpy(&fops_owner, c + FOPS_TABLE_OFF + FOPS_OWNER_OFF, 8);
     memcpy(&llseek, c + FOPS_TABLE_OFF + FOPS_LLSEEK_OFF, 8);
-    memcpy(&waiter_pc, c + W0_OFF + FAKE_WAITER_PI_TREE_ENTRY_OFF, 8);
-    memcpy(&waiter_right, c + W0_OFF + FAKE_WAITER_PI_TREE_ENTRY_OFF + 0x08, 8);
+    memcpy(&lockb_root, c + LOCK_OFF + 0x108, 8);
+    memcpy(&lockb_left, c + LOCK_OFF + 0x110, 8);
+    memcpy(&waiter_tree_pc, c + W0_OFF + 0x00, 8);
+    memcpy(&waiter_tree_right, c + W0_OFF + 0x08, 8);
+    memcpy(&waiter_tree_left, c + W0_OFF + 0x10, 8);
+    memcpy(&waiter_pi_pc, c + W0_OFF + FAKE_WAITER_PI_TREE_ENTRY_OFF, 8);
+    memcpy(&waiter_pi_right,
+           c + W0_OFF + FAKE_WAITER_PI_TREE_ENTRY_OFF + 0x08, 8);
+    memcpy(&waiter_pi_left,
+           c + W0_OFF + FAKE_WAITER_PI_TREE_ENTRY_OFF + 0x10, 8);
+    memcpy(&waiter_task, c + W0_OFF + FAKE_WAITER_TASK_OFF, 8);
+    memcpy(&waiter_lock, c + W0_OFF + FAKE_WAITER_LOCK_OFF, 8);
+    memcpy(&waiter_prio, c + W0_OFF + FAKE_WAITER_PRIO_OFF, 4);
+    memcpy(&waiter_deadline, c + W0_OFF + FAKE_WAITER_DEADLINE_OFF, 8);
+#if defined(PAYLOAD_DUAL_LOCK_SCAN) && PAYLOAD_DUAL_LOCK_SCAN
+    memcpy(&waiterb_tree_pc, c + W0_OFF + 0x100 + 0x00, 8);
+    memcpy(&waiterb_tree_right, c + W0_OFF + 0x100 + 0x08, 8);
+    memcpy(&waiterb_tree_left, c + W0_OFF + 0x100 + 0x10, 8);
+    memcpy(&waiterb_pi_pc,
+           c + W0_OFF + 0x100 + FAKE_WAITER_PI_TREE_ENTRY_OFF, 8);
+    memcpy(&waiterb_pi_right,
+           c + W0_OFF + 0x100 + FAKE_WAITER_PI_TREE_ENTRY_OFF + 0x08, 8);
+    memcpy(&waiterb_pi_left,
+           c + W0_OFF + 0x100 + FAKE_WAITER_PI_TREE_ENTRY_OFF + 0x10, 8);
+    memcpy(&waiterb_task, c + W0_OFF + 0x100 + FAKE_WAITER_TASK_OFF, 8);
+    memcpy(&waiterb_lock, c + W0_OFF + 0x100 + FAKE_WAITER_LOCK_OFF, 8);
+    memcpy(&waiterb_prio, c + W0_OFF + 0x100 + FAKE_WAITER_PRIO_OFF, 4);
+    memcpy(&waiterb_deadline,
+           c + W0_OFF + 0x100 + FAKE_WAITER_DEADLINE_OFF, 8);
+#endif
 #if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
     RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
     memcpy(&lock_owner, c + LOCK_OFF + 0x18, 8);
-    memcpy(&waiter_lock, c + W0_OFF + FAKE_WAITER_LOCK_OFF, 8);
+    int seed_ok = lock_root == (uint64_t)fake_w0 &&
+                  lock_left == (uint64_t)fake_w0 &&
+                  lock_owner == ((uint64_t)fake_task | 1ULL) &&
+                  waiter_tree_pc == 0 && waiter_tree_right == 0 &&
+                  waiter_tree_left == 0 &&
+                  waiter_pi_pc == fake_parent &&
+                  waiter_pi_right == fake_right &&
+                  waiter_pi_left == fake_left &&
+                  waiter_task == (uint64_t)fake_task &&
+                  waiter_lock == (uint64_t)fake_lock &&
+                  waiter_prio == FAKE_WAITER_PRIO && waiter_deadline == 0;
+#if defined(PAYLOAD_DUAL_LOCK_SCAN) && PAYLOAD_DUAL_LOCK_SCAN
+    uintptr_t expected_waiterb_seed_pi_pc =
+        (canon_addr(ASHMEM_MISC_FOPS) - 8) | 1;
+    seed_ok = seed_ok && lockb_root == (uint64_t)(fake_w0 + 0x100) &&
+              lockb_left == (uint64_t)(fake_w0 + 0x100) &&
+              waiterb_tree_pc == 1 && waiterb_tree_right == 0 &&
+              waiterb_tree_left == 0 &&
+              waiterb_pi_pc == expected_waiterb_seed_pi_pc &&
+              waiterb_pi_right == (uint64_t)fake_fops &&
+              waiterb_pi_left == 0 &&
+              waiterb_task == (uint64_t)fake_task &&
+              waiterb_lock == (uint64_t)(fake_lock + 0x100) &&
+              waiterb_prio == FAKE_WAITER_PRIO && waiterb_deadline == 0;
+#endif
     if (rows && rows_len < row_capacity) {
       int row_len = snprintf(
           rows + rows_len, row_capacity - rows_len,
-          "PAYLOAD-SNAPSHOT stage=%s chunk=%zu root=%016llx "
-          "left=%016llx lock_owner=%016llx fops_owner=%016llx "
-          "w0_lock=%016llx "
+          "PAYLOAD-SNAPSHOT stage=%s chunk=%zu root=%016llx left=%016llx "
+          "lock_owner=%016llx fops_owner=%016llx "
+          "w0_tree=%016llx/%016llx/%016llx "
+          "w0_pi=%016llx/%016llx/%016llx "
+          "w0_task=%016llx w0_lock=%016llx w0_prio=%08x w0_deadline=%016llx "
+          "w0b_tree=%016llx/%016llx/%016llx "
+          "w0b_pi=%016llx/%016llx/%016llx "
+          "w0b_task=%016llx w0b_lock=%016llx w0b_prio=%08x "
+          "w0b_deadline=%016llx "
           "seed_ok=%d\n",
           stage ? stage : "unknown", chunks_scanned - 1,
           (unsigned long long)lock_root, (unsigned long long)lock_left,
           (unsigned long long)lock_owner, (unsigned long long)fops_owner,
-          (unsigned long long)waiter_lock,
-          lock_root == (uint64_t)fake_w0 &&
-              lock_left == (uint64_t)fake_w0 &&
-              lock_owner == ((uint64_t)fake_task | 1ULL) &&
-              waiter_lock == (uint64_t)fake_lock);
+          (unsigned long long)waiter_tree_pc,
+          (unsigned long long)waiter_tree_right,
+          (unsigned long long)waiter_tree_left,
+          (unsigned long long)waiter_pi_pc,
+          (unsigned long long)waiter_pi_right,
+          (unsigned long long)waiter_pi_left,
+          (unsigned long long)waiter_task, (unsigned long long)waiter_lock,
+          waiter_prio, (unsigned long long)waiter_deadline,
+          (unsigned long long)waiterb_tree_pc,
+          (unsigned long long)waiterb_tree_right,
+          (unsigned long long)waiterb_tree_left,
+          (unsigned long long)waiterb_pi_pc,
+          (unsigned long long)waiterb_pi_right,
+          (unsigned long long)waiterb_pi_left,
+          (unsigned long long)waiterb_task, (unsigned long long)waiterb_lock,
+          waiterb_prio, (unsigned long long)waiterb_deadline, seed_ok);
       if (row_len > 0) {
         size_t available = row_capacity - rows_len;
         rows_len += (size_t)row_len < available
@@ -484,9 +569,6 @@ static int route_payload_canary(const char *stage) {
     }
 #endif
     /* Dual-lock scan: lock B's words (LOCK_OFF+0x100 block). */
-    memcpy(&lockb_root, c + LOCK_OFF + 0x108, 8);
-    memcpy(&lockb_left, c + LOCK_OFF + 0x110, 8);
-    memcpy(&waiterb_pc, c + W0_OFF + 0x100 + FAKE_WAITER_PI_TREE_ENTRY_OFF, 8);
     int lock_a_changed = lock_root != (uint64_t)fake_w0 ||
                          lock_left != (uint64_t)fake_w0;
     int lock_b_changed = 0;
@@ -496,40 +578,144 @@ static int route_payload_canary(const char *stage) {
                      lockb_left != (uint64_t)fake_w0_b;
 #endif
     int task_pi_changed = pi_root != 0 || pi_left != 0;
+    int waiter_a_tree_changed = waiter_tree_pc != 0 ||
+                                waiter_tree_right != 0 ||
+                                waiter_tree_left != 0;
+    int waiter_a_pi_changed = waiter_pi_pc != fake_parent ||
+                              waiter_pi_right != fake_right ||
+                              waiter_pi_left != fake_left;
+    int waiter_a_identity_changed = waiter_task != (uint64_t)fake_task ||
+                                   waiter_lock != (uint64_t)fake_lock;
+    int waiter_a_prio_changed = waiter_prio != FAKE_WAITER_PRIO ||
+                                waiter_deadline != 0;
+    int waiter_b_tree_changed = 0, waiter_b_pi_changed = 0;
+    int waiter_b_identity_changed = 0, waiter_b_prio_changed = 0;
+#if defined(PAYLOAD_DUAL_LOCK_SCAN) && PAYLOAD_DUAL_LOCK_SCAN
+    uintptr_t expected_waiterb_canary_pi_pc =
+        (canon_addr(ASHMEM_MISC_FOPS) - 8) | 1;
+    waiter_b_tree_changed = waiterb_tree_pc != 1 ||
+                            waiterb_tree_right != 0 ||
+                            waiterb_tree_left != 0;
+    waiter_b_pi_changed = waiterb_pi_pc != expected_waiterb_canary_pi_pc ||
+                          waiterb_pi_right != (uint64_t)fake_fops ||
+                          waiterb_pi_left != 0;
+    waiter_b_identity_changed = waiterb_task != (uint64_t)fake_task ||
+                                waiterb_lock != (uint64_t)(fake_lock + 0x100);
+    waiter_b_prio_changed = waiterb_prio != FAKE_WAITER_PRIO ||
+                            waiterb_deadline != 0;
+#endif
+    int waiter_a_changed = waiter_a_tree_changed || waiter_a_pi_changed ||
+                           waiter_a_identity_changed || waiter_a_prio_changed;
+    int waiter_b_changed = waiter_b_tree_changed || waiter_b_pi_changed ||
+                           waiter_b_identity_changed || waiter_b_prio_changed;
     if (lock_a_changed)
       lock_a_changed_chunks++;
     if (lock_b_changed)
       lock_b_changed_chunks++;
     if (task_pi_changed)
       task_pi_changed_chunks++;
-    if (!lock_a_changed && !lock_b_changed && !task_pi_changed)
+    if (waiter_a_tree_changed)
+      waiter_a_tree_changed_chunks++;
+    if (waiter_a_pi_changed)
+      waiter_a_pi_changed_chunks++;
+    if (waiter_a_identity_changed)
+      waiter_a_identity_changed_chunks++;
+    if (waiter_a_prio_changed)
+      waiter_a_prio_changed_chunks++;
+    if (waiter_b_tree_changed)
+      waiter_b_tree_changed_chunks++;
+    if (waiter_b_pi_changed)
+      waiter_b_pi_changed_chunks++;
+    if (waiter_b_identity_changed)
+      waiter_b_identity_changed_chunks++;
+    if (waiter_b_prio_changed)
+      waiter_b_prio_changed_chunks++;
+    int chunk_changed = lock_a_changed || lock_b_changed || task_pi_changed ||
+                        waiter_a_changed || waiter_b_changed;
+    if (chunks_scanned == 1 || chunk_changed) {
+      if (waiter_field_samples_logged < 8) {
+        pr_info("canary waiter-fields[%s] pos=%#zx A.tree=%016llx/%016llx/"
+                "%016llx A.pi=%016llx/%016llx/%016llx A.task=%016llx "
+                "A.lock=%016llx A.prio=%08x A.deadline=%016llx "
+                "B.tree=%016llx/%016llx/%016llx "
+                "B.pi=%016llx/%016llx/%016llx "
+                "B.task=%016llx B.lock=%016llx B.prio=%08x "
+                "B.deadline=%016llx changed=%d\n",
+                stage ? stage : "unknown", pos,
+                (unsigned long long)waiter_tree_pc,
+                (unsigned long long)waiter_tree_right,
+                (unsigned long long)waiter_tree_left,
+                (unsigned long long)waiter_pi_pc,
+                (unsigned long long)waiter_pi_right,
+                (unsigned long long)waiter_pi_left,
+                (unsigned long long)waiter_task,
+                (unsigned long long)waiter_lock, waiter_prio,
+                (unsigned long long)waiter_deadline,
+                (unsigned long long)waiterb_tree_pc,
+                (unsigned long long)waiterb_tree_right,
+                (unsigned long long)waiterb_tree_left,
+                (unsigned long long)waiterb_pi_pc,
+                (unsigned long long)waiterb_pi_right,
+                (unsigned long long)waiterb_pi_left,
+                (unsigned long long)waiterb_task,
+                (unsigned long long)waiterb_lock, waiterb_prio,
+                (unsigned long long)waiterb_deadline, chunk_changed);
+        waiter_field_samples_logged++;
+      }
+    }
+    if (!chunk_changed)
       continue;
     mutated = 1;
     changed_chunks++;
     pr_info("canary MUTATED pos=%#zx lock_root=%016llx lock_left=%016llx "
             "pi_root=%016llx pi_left=%016llx fops_owner=%016llx llseek=%016llx "
-            "w0_pi_pc=%016llx w0_pi_right=%016llx "
-            "lockb_root=%016llx lockb_left=%016llx w0b_pi_pc=%016llx "
-            "changed_a=%d changed_b=%d changed_task_pi=%d\n",
+            "w0_tree=%016llx/%016llx/%016llx "
+            "w0_pi=%016llx/%016llx/%016llx w0_task=%016llx "
+            "w0_lock=%016llx w0_prio=%08x "
+            "lockb_root=%016llx lockb_left=%016llx "
+            "w0b_tree=%016llx/%016llx/%016llx "
+            "w0b_pi=%016llx/%016llx/%016llx w0b_task=%016llx "
+            "w0b_lock=%016llx w0b_prio=%08x "
+            "changed_a=%d changed_b=%d changed_task_pi=%d "
+            "changed_w0=%d changed_w0b=%d\n",
             pos, (unsigned long long)lock_root,
             (unsigned long long)lock_left, (unsigned long long)pi_root,
             (unsigned long long)pi_left, (unsigned long long)fops_owner,
             (unsigned long long)llseek,
-            (unsigned long long)waiter_pc,
-            (unsigned long long)waiter_right,
+            (unsigned long long)waiter_tree_pc,
+            (unsigned long long)waiter_tree_right,
+            (unsigned long long)waiter_tree_left,
+            (unsigned long long)waiter_pi_pc,
+            (unsigned long long)waiter_pi_right,
+            (unsigned long long)waiter_pi_left,
+            (unsigned long long)waiter_task,
+            (unsigned long long)waiter_lock, waiter_prio,
             (unsigned long long)lockb_root,
             (unsigned long long)lockb_left,
-            (unsigned long long)waiterb_pc, lock_a_changed, lock_b_changed,
-            task_pi_changed);
+            (unsigned long long)waiterb_tree_pc,
+            (unsigned long long)waiterb_tree_right,
+            (unsigned long long)waiterb_tree_left,
+            (unsigned long long)waiterb_pi_pc,
+            (unsigned long long)waiterb_pi_right,
+            (unsigned long long)waiterb_pi_left,
+            (unsigned long long)waiterb_task,
+            (unsigned long long)waiterb_lock, waiterb_prio,
+            lock_a_changed, lock_b_changed, task_pi_changed,
+            waiter_a_changed, waiter_b_changed);
   }
   size_t expected_chunks = total / ORDER3_SIZE;
   pr_info("canary[%s] peek bytes=%zd requested=%zu order3_scanned=%zu/%zu "
           "trailing=%zu changed_chunks=%zu lock_a=%zu lock_b=%zu "
-          "task_pi=%zu mutated=%d\n",
+          "task_pi=%zu w0_tree=%zu w0_pi=%zu w0_id=%zu w0_prio=%zu "
+          "w0b_tree=%zu w0b_pi=%zu w0b_id=%zu w0b_prio=%zu mutated=%d\n",
           stage ? stage : "unknown", n, total, chunks_scanned, expected_chunks,
           (size_t)n - chunks_scanned * ORDER3_SIZE, changed_chunks,
           lock_a_changed_chunks, lock_b_changed_chunks,
-          task_pi_changed_chunks, mutated);
+          task_pi_changed_chunks, waiter_a_tree_changed_chunks,
+          waiter_a_pi_changed_chunks, waiter_a_identity_changed_chunks,
+          waiter_a_prio_changed_chunks, waiter_b_tree_changed_chunks,
+          waiter_b_pi_changed_chunks, waiter_b_identity_changed_chunks,
+          waiter_b_prio_changed_chunks, mutated);
 #if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
     RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
   if (rows) {
