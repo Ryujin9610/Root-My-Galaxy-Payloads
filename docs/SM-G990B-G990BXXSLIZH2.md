@@ -6794,10 +6794,31 @@ monotonic time 9228.758: a NULL-near read at virtual address `0x2e5`, with PC
 `__sched_setscheduler` → `__do_sys_sched_setattr` →
 `__arm64_sys_sched_setattr`. The faulting instruction word is `f9401c08`; the
 saved `x0` is `0x2ad`, making the attempted address `0x2ad + 0x38 = 0x2e5`.
-This is evidence of a low invalid pointer being dereferenced during the kernel
-priority-inheritance chain walk; the precise field supplying it is not yet
-mapped. The local Samsung source archive's kernel Makefile reports version
-5.4.289, matching the handset kernel.
+The matching recovered kernel ELF and Samsung 5.4.289 source identify the
+precise field. At `rt_mutex_adjust_prio_chain+0x14c..+0x158`, the ELF executes:
+
+```text
+ldr x0, [x23, #0x10]   // lock->waiters.rb_leftmost
+cbz x0, ...
+ldr x8, [x0, #0x38]    // top_waiter->lock; this instruction faults
+cmp x8, x23            // BUG_ON(top_waiter->lock != lock)
+```
+
+Here `x23` is the current `rt_mutex` pointer. The source's
+`rt_mutex_top_waiter()` gets the cached leftmost waiter from
+`lock->waiters.rb_leftmost`, converts its tree node to `struct rt_mutex_waiter`,
+then checks `BUG_ON(w->lock != lock)`. The waiter tree node is at offset zero,
+and this target's waiter `lock` field is at offset `0x38`. Thus the saved `x0`
+is the invalid `rt_mutex_waiter *` from `lock->waiters.rb_leftmost`, with value
+`0x2ad`; the kernel faults while checking that waiter's `lock` field at
+`0x2e5`. The lock's owner is at offset `0x18`, so this instruction is not a
+task-refcount access. The local Samsung source archive's kernel Makefile
+reports version 5.4.289, matching the handset kernel.
+
+This localizes the immediate inconsistency to the cached top-waiter pointer in
+the `rt_mutex` waiters tree. It does not establish how the low value entered
+that field, which lock object supplied it, or whether the source-level stale
+`pi_blocked_on` left by the `EDEADLK` rollback is the direct cause.
 
 The source path for this guarded build calls `sched_setattr_tid_uclamp_nochange`
 only after the monitor samples the target in state `D`, confirms the route gate
