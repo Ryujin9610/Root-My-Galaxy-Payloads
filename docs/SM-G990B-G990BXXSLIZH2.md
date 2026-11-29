@@ -7598,9 +7598,69 @@ earlier matching record is
 (135,757 bytes; SHA-256
 `9E0AFB5C1FB52CAC03906CBCFE10F0D0F1F5623C3EC425B8BE2B72D2D27A41E2`).
 
-Do not repeat the same profile unchanged. The next useful step is to trace the
-PI-futex setup and cleanup path that creates the top waiter, especially the
-owner thread's `FUTEX_LOCK_PI` result and the waiter-tree state immediately
-before cleanup. Any further phone attempt should use a changed diagnostic
-profile that records that evidence and should be treated as crash-prone; the
-current attempt did not reach the waiter/helper sampling window.
+At the time of this panic, the next useful step was to trace the PI-futex
+setup and cleanup path that creates the top waiter, especially the owner
+thread's `FUTEX_LOCK_PI` result and the waiter-tree state immediately before
+cleanup. The follow-up traced run below records the owner call's return and
+reaches the waiter/helper sampling window without a kernel panic.
+
+#### PI-traced COW-only retry after affinity preflight (2026-11-29)
+
+A fresh one-attempt build added `RMG_DIAG_PI_FUTEX_CALL_TRACE=1` to the guarded
+COW-only per-sample profile. It retained the strict waiter/consumer/helper/
+observer pins and the 512-MiB COW mapping. The compiled guard still disabled
+the scheduler trigger, CFI, pipe physical-RW, and root. The local payload was
+`build/pi-trace-cow-only-20261129/cve-2026-43499-app.so` (178,072 bytes;
+SHA-256
+`4B14E98BC0FCA146E40142FB652EBA762625C893AFD422D4CE5AA6B356ED51C9`); RMG's
+app-private payload hash matched.
+
+The first RMG launch stopped before the exploit route because Shizuku's
+inherited mask was `0x5f`, excluding CPUs 5 and 7. Four temporary CPU workers
+expanded the mask to `0xff` and brought CPUs 4, 6, and 7 out of isolation. The
+one-minute retry then passed strict role placement: waiter CPU 0, consumer
+CPU 5, helper CPU 4, observer CPU 1. The workers were stopped after this
+preflight passed, and their recorded PIDs were verified absent.
+
+The retry entered the route without a kernel panic. At uptime `8261.914`,
+owner TID 21771 entered `FUTEX_LOCK_PI` on `f_pi_chain`. At `8262.027`, the
+main thread recorded `FUTEX_CMP_REQUEUE_PI` returning `-1/EDEADLK`. The COW
+mapping setup completed at `8262.154`; the observer thread started at
+`8262.172`. At `8262.206`, the waiter was sampled in state `68` (`D`) while
+`pselect` was active and the gate was set; the observer recorded the first
+live-D window. The helper was also observed in state `D`. The poll summary
+reported 102 samples and one blocked sample. `pselect` returned 109 in
+2,161 microseconds; `mprotect` returned successfully and took 6,532
+microseconds. The post-pselect overlay check passed (`overlay=1`). The
+scheduler summary remained `0/0`.
+
+The owner-chain call returned successfully at uptime `8269.916` with
+`ret=0 errno=0`, about 8.0 seconds after entry. This is the first traced
+return value for that syscall in this run and shows that the main thread's
+`CMP_REQUEUE_PI` `EDEADLK` does not necessarily make the owner call fail. It
+also provides a successful comparison against the earlier panic: that run
+ended before the observer-thread-start checkpoint and before an owner return
+was recorded, so the exact timing-dependent difference remains unknown.
+
+This build intentionally forced `route_signal=0`; therefore it logged zero
+consumer calls and stopped before CFI, pipe physical-RW, and root. RMG's final
+status 255 reflects that guarded diagnostic stop, not a kernel crash. The
+phone remained booted on the same kernel, power saving stayed off, battery
+temperature was 23.3 C after the run, and `/dev/ksu` and `/proc/ksu` remained
+absent.
+
+The durable checkpoint is
+`build/pi-trace-cow-only-20261129/run-checkpoint.log` (68,144 bytes; SHA-256
+`18BC356BC491446F1E645658243832A545E79B428A5672B4E95176C829054E5A`). The
+captured RMG log is
+`build/pi-trace-cow-only-20261129/rmg-run-log.txt` (SHA-256
+`14A3111641B6208AF7BBB7FA941FD9FCD2A3B389E0114C5991B3890FE643A264`), and
+the screen hierarchy is
+`build/pi-trace-cow-only-20261129/rmg-result.xml` (SHA-256
+`DC12CC75AF13E6A1414DEFC9ED3B204373FF62B33AA84237F38019628D594477`).
+
+The next investigation should compare this successful owner-call timeline and
+observer-start window against the previous panic's pre-create window. The
+current result confirms that the trace can observe the blocked waiter and
+complete the COW overlay, but it does not identify the producer of the
+earlier malformed waiter or load KernelSU.
