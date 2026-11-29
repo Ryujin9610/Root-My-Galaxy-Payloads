@@ -7882,11 +7882,12 @@ The role-aware preflight passed using the observed parent mask `0x3f`
 (CPUs 0–5). It selected waiter CPU 0, consumer CPU 5, helper CPU 4, and
 observer CPU 1. Each strict pin check passed, and affinity was restored and
 verified as `0x3f`. CPUs 6 and 7 were unavailable but were not required by
-this preflight. The COW run then logged a successful order-3 UNMOVABLE seed
-and controlled `mm` allocation groups through group attempt 60. The last
-retained payload line is `controlled mm group attempt=60` with base
-`ffffff8139fa8000`, slot 26, count 1/34; no payload completion or KernelSU
-load result was logged.
+this preflight. The RMG-visible stdout logged a successful order-3 UNMOVABLE
+seed and controlled `mm` allocation groups. Its captured tail ends at
+`controlled mm group attempt=60` with base `ffffff8139fa8000`, slot 26, count
+1/34; no payload completion or KernelSU load result was logged. The durable
+checkpoint follow-up below shows the payload continued beyond this stdout
+tail.
 
 ADB disconnected and reconnected during the run. After reconnect, the phone
 reported `ro.boot.bootreason=kernel_panic,bug`, while `sys.boot_completed`
@@ -7900,11 +7901,48 @@ the payload's `preload supervisor attempts=1` and `exploit attempt=1/1`.
 These counters differ in scope and the runner's `attempts=24` value remains
 unexplained; only one RMG run was launched. The shell user could not read
 `/sys/fs/pstore` or `/proc/last_kmsg` (`Permission denied`), so the panic site
-and kernel stack trace could not be recovered. Do not infer a precise fault
-from the last userspace allocation message alone.
+and kernel stack trace could not initially be recovered. Do not infer a
+precise fault from the last userspace allocation message alone.
+
+#### Follow-up: recovered COW checkpoints and bugreport (2026-11-29)
+
+After reboot, the durable file `/data/local/tmp/rmg-pipe-oracle-checkpoint.log`
+was readable through ADB and copied locally (38,184 bytes). It starts with
+this run's `run-start` record. The checkpoint sequence shows
+`mmcollect-scan-start` at monotonic time 18093.628 and
+`mmcollect-scan-end a=4 b=1` at 18275.334, about 181.7 seconds later. The
+collector selected a page after tracking four candidate groups. Thus the
+RMG-visible `controlled mm group attempt=60` line was an incomplete stdout
+tail, not the end of the scan.
+
+The payload then recorded `readiness-route-start`, completed COW setup for
+536,870,912 bytes (512 MiB), and wrote
+`readiness-monitor-start a=1 b=30232`. This checkpoint is immediately before
+`pthread_create()` for the passive monitor. No later durable record was
+present, including `readiness-monitor-thread-start`,
+`readiness-monitor-ready`, or `readiness-locker-ready`. The source's monitor
+thread first disables rseq, widens and pins its CPU affinity, then opens the
+waiter's `/proc/self/task/<tid>/stat`; the main thread records monitor-ready
+only after the thread signals readiness. This narrows the failure window to
+thread creation or its early setup/readiness handoff. It does not identify a
+specific fault, but it places the reboot later than slab collection and before
+any recorded locker-ready or COW mprotect/pselect stage.
+
+A read-only Android bugreport collected at 22:08 contains bootstat's
+`kernel_panic,bug` reason at 21:41:14. Its reserved-memory table marks the
+1-MiB ramoops region unusable, and its cached recovery `last_kernel`/`last_kmsg`
+records are from 2026-10-06, not this run. No stack trace for this panic was
+found. The 24.7-MB bugreport remains local and is not part of the repository.
+
+One source/build gap was also found: the diagnostic build script did not set
+`RMG_DIAG_CONTROLLED_MM_TRACE`. Without `RMG_DIAG_CONTROLLED_MM` or that trace
+flag, the collector's fine-grained stdout trace and its guarded scan/child
+timeouts are inactive. Durable checkpoints still survived and showed the
+scan completing; enabling the trace flag in a future diagnostic would improve
+substage visibility, but would not by itself explain this reboot.
 
 Captured run evidence is in
 `build/cow-dynamic-role-aware-preflight-20261129/one-shot-run/`: the RMG
-history log, post-reboot status, and history screenshot. The large
-pre-reboot logcat tail is retained locally and should not be published because
-it contains unrelated device activity.
+history log, post-reboot status, history screenshot, and durable checkpoint
+copy. The bugreport and large logcat tail are retained locally and should not
+be published because they contain unrelated device activity.
