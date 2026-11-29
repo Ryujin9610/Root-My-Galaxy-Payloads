@@ -7522,11 +7522,39 @@ offsets (`rt_mutex_adjust_prio_chain+0x878`, LR `+0x108`) and call frames, but
 belongs to a different userspace process; this supports a recurring kernel
 PI-chain cleanup failure rather than a COW-observer-specific failure.
 
-The extracted `rt_mutex_adjust_prio_chain()` body contains no direct `BUG()`
-call. The source archive does not include a matching `vmlinux`, `.config`, or
-`System.map`, so the exact instruction at `+0x878` and the internal invariant
-that trapped remain unresolved. A matching symbolized kernel image or build
-artifacts are needed before assigning that address to a source line.
+The panic address is now symbolized with a local reconstruction from the
+matching Samsung 5.4.289 source archive and the device's `/proc/config.gz`.
+The reconstruction used the device's Clang 11.0.2 and LLD toolchain. Its build
+ID is local rather than the phone's, but the sizes of all four relevant
+functions exactly match the panic's reported sizes:
+`futex_lock_pi` (0x7b0), `rt_mutex_cleanup_proxy_lock` (0x9c), `remove_waiter`
+(0x270), and `rt_mutex_adjust_prio_chain` (0x890). In that image,
+`rt_mutex_adjust_prio_chain+0x878` maps to the inlined
+`rt_mutex_top_waiter()` call at `kernel/locking/rtmutex.c:661`. The matching
+arm64 instruction is `brk #0x800`, emitted for the helper's
+`BUG_ON(w->lock != lock)` in `kernel/locking/rtmutex_common.h:52-62`.
+
+The current panic's register values at the trap are `x23=0xffffffc02c183d80`
+for the lock being walked, `x0=0xffffffc02c183df0` for its selected top
+waiter, and `x8=0x80` for the loaded `w->lock` field. Thus the kernel found a
+top waiter whose back-pointer was `0x80`, not the lock at `0xffffffc02c183d80`,
+and deliberately panicked on that invariant. The earlier 14:05 panic has the
+same function offsets and call frames; its `x8=0` is also consistent with the
+same check failing, though the register evidence for that earlier event is
+less complete. This identifies the fatal invariant, but not yet who supplied
+the bad waiter or overwrote its lock field.
+
+The payload source initializes the intended fake waiter's `lock` field at
+offset `0x38` to `fake_lock` (`port/util.c::put_fake_waiter`). The COW-only
+profile also forces `route_signal=0` before any CFI, physical read/write, or
+root stage. However, the latest run did not save per-sample COW state, and its
+last checkpoint is just before the code attempts to create the observer
+thread. The logs therefore do not prove that the COW overlay completed or
+that this fake waiter supplied the kernel tree entry. The observed `0x80`
+does not match the intended fake-lock pointer, so attributing it to that
+payload field would be premature. The producer of the malformed waiter
+remains unresolved; the PI-futex setup and cleanup sequence is still the
+nearest source path to trace.
 
 Android recorded boot reason `kernel_panic,bug` and rebooted automatically.
 The most recent prior panic in DropBox, at 14:05:53, has the same
@@ -7556,7 +7584,9 @@ earlier matching record is
 (135,757 bytes; SHA-256
 `9E0AFB5C1FB52CAC03906CBCFE10F0D0F1F5623C3EC425B8BE2B72D2D27A41E2`).
 
-Do not repeat the same profile unchanged. The next investigation should obtain
-matching kernel symbols or binary artifacts and resolve the instruction at
-`rt_mutex_adjust_prio_chain+0x878`; the current attempt did not reach the
-waiter/helper sampling window.
+Do not repeat the same profile unchanged. The next useful step is to trace the
+PI-futex setup and cleanup path that creates the top waiter, especially the
+owner thread's `FUTEX_LOCK_PI` result and the waiter-tree state immediately
+before cleanup. Any further phone attempt should use a changed diagnostic
+profile that records that evidence and should be treated as crash-prone; the
+current attempt did not reach the waiter/helper sampling window.
