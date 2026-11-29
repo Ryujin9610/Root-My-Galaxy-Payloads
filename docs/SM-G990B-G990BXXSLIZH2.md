@@ -7245,5 +7245,40 @@ A separate trigger profile was compiled without raw-snapshot mode, using
 `1A5F041721DCEB9EB555FDDC321FEDE4DBF6D5133D390ED575DB44D142860D0A`). Binary
 inspection confirmed the full waiter-field canary log format and explicit
 guards refusing the physical-RW/root and Android root-install stages. Both
-builds completed with unused-helper/variable warnings only. Neither artifact
-has been installed or run; there is no new device evidence.
+builds completed with unused-helper/variable warnings only. At the time this
+build note was written, neither artifact had been installed or run; the
+subsequent trigger attempt is recorded below.
+
+### Guarded PI/uclamp trigger run (2026-11-29)
+
+The trigger artifact above was imported into RMG Next and its on-device SHA-256
+matched the local build. The selected profile was `r9q-G990BXXSLIZH2`; RMG
+reported source commit `727cb1c5182a4bd162ac86cc3444d7af85f70766` and Shizuku
+was active. The artifact was
+`build/canary-waiter-fields-pi-uclamp-20261129/cve-2026-43499-app.so`
+(159,800 bytes; SHA-256
+`1A5F041721DCEB9EB555FDDC321FEDE4DBF6D5133D390ED575DB44D142860D0A`). This
+was one actual payload attempt, lasting about 102 seconds. RMG history record
+`ba369457-b56a-4c55-bf48-85e581a14959` reports `Failed` at `Exploit`, with
+generic exit code 255. A separate Home-screen “Test this phone” action earlier
+was not recorded as a payload run; the attempt described here started after
+the phone reconnected.
+
+The payload passed controlled reclaim and reached the COW readiness gate, but
+the target waiter never blocked. The observer recorded `blocked_samples=0`
+with state `82` (`S`) throughout. The mmap locker returned 0 after two
+iterations and about 1,280 microseconds. Consequently, the readiness walk
+reported `calls=0 success=0`, and the scheduler/uclamp setter was never
+invoked. This attempt therefore does not exercise the PI requeue or determine
+whether that operation can mutate the fake waiter.
+
+The full post-pselect canary remained unchanged: `changed=0`, with all reported
+lock, task-PI, waiter-tree, waiter-PI, identity, and priority mutation counters
+at zero. The diagnostic stopped at the COW readiness miss (`ret=118`, step
+42). Its run-time guard reported `cfi_write_pipe_physrw_root=disabled`; no CFI,
+physical read/write, or root-install path was attempted. The phone did not
+reboot during this payload run and remained reachable over ADB afterward. The
+RMG failure code is generic; the useful finding is that this build still did
+not produce a blocked waiter, so the next comparison should focus on the
+readiness/mprotect timing and the conditions that previously yielded a
+blocked waiter, before changing the requeue logic.
