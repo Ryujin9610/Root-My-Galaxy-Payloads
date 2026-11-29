@@ -304,6 +304,12 @@ void rmg_diag_checkpoint_text(const char *stage,
 #ifndef RMG_DIAG_COW_DYNAMIC_BIG_ROLES
 #define RMG_DIAG_COW_DYNAMIC_BIG_ROLES 0
 #endif
+#ifndef RMG_DIAG_COW_REQUIRE_CPUS_67
+#define RMG_DIAG_COW_REQUIRE_CPUS_67 0
+#endif
+#ifndef RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+#define RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT 0
+#endif
 #if RMG_DIAG_COW_STRICT_PLACEMENT && RMG_DIAG_PI_STRICT_PLACEMENT
 #error "select only one strict placement diagnostic"
 #endif
@@ -312,6 +318,13 @@ void rmg_diag_checkpoint_text(const char *stage,
 #endif
 #if RMG_DIAG_COW_DYNAMIC_BIG_ROLES && !RMG_DIAG_COW_STRICT_PLACEMENT
 #error "dynamic COW roles require strict COW placement checks"
+#endif
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT && \
+    (!RMG_DIAG_COW_DYNAMIC_BIG_ROLES || !RMG_DIAG_COW_STRICT_PLACEMENT)
+#error "role-aware COW preflight requires dynamic roles and strict placement"
+#endif
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT && RMG_DIAG_COW_REQUIRE_CPUS_67
+#error "select either the fixed CPU 6/7 or role-aware COW preflight"
 #endif
 #define RMG_DIAG_DYNAMIC_BIG_ROLES \
   (RMG_DIAG_PI_DYNAMIC_BIG_ROLES || RMG_DIAG_COW_DYNAMIC_BIG_ROLES)
@@ -355,8 +368,8 @@ static inline int rmg_diag_pi_consumer_cpu(void) {
 #if !defined(APP_PAYLOAD) || !APP_PAYLOAD || \
     !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
     !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
-    !defined(RMG_DIAG_COW_REQUIRE_CPUS_67) || \
-    !RMG_DIAG_COW_REQUIRE_CPUS_67 || \
+    (!RMG_DIAG_COW_REQUIRE_CPUS_67 && \
+     !RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT) || \
     !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
     !RMG_DIAG_PASSIVE_COW_OBSERVER
 #error "strict COW placement requires the guarded app COW-only observer"
@@ -409,6 +422,7 @@ static inline int rmg_diag_pi_consumer_cpu(void) {
 #if (defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY) || \
     (defined(RMG_DIAG_COW_REQUIRE_CPUS_67) && \
      RMG_DIAG_COW_REQUIRE_CPUS_67) || \
+    RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT || \
     (defined(RMG_DIAG_COW_PARENT_AFFINITY_ONLY) && \
      RMG_DIAG_COW_PARENT_AFFINITY_ONLY) || \
     (defined(RMG_DIAG_PI_OWNER_TARGET) && RMG_DIAG_PI_OWNER_TARGET) || \

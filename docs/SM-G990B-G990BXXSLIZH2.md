@@ -7832,3 +7832,32 @@ The next source change should make this COW-only preflight validate the
 currently selected distinct role CPUs and their exact-pin checks, rather than
 requiring the historical CPU 6/7 pair. Keep the COW-only and strict-placement
 guards intact. No payload was run during this source and affinity review.
+
+#### Role-aware COW affinity preflight built (2026-11-29)
+
+Added opt-in `RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT`. It is restricted at compile
+time to strict COW-only builds with dynamic helper/consumer selection, and
+cannot be combined with the legacy fixed CPU 6/7 preflight. The legacy mode
+remains available for profiles that still assign those fixed CPUs.
+
+In role-aware mode, preflight uses the current `sched_getaffinity()` mask,
+selects an available helper/consumer pair, checks the fixed waiter and
+observer CPUs against that mask, and performs the strict exact-pin probes for
+all four roles. It then restores and verifies the inherited mask. A missing
+role or failed pin still stops before the route; CPUs 6 and 7 are reported
+but no longer required as a separate fixed pair.
+
+The rebuilt candidate retains the 512-MiB COW-only profile, 75-microsecond
+delay, per-sample trace, and PI-futex trace. The scheduler/uclamp trigger,
+CFI, physical-RW, and root-install stages remain disabled. It compiled with
+NDK r27c; only existing unused-function warnings were emitted. The artifact is
+`build/cow-dynamic-role-aware-preflight-20261129/cve-2026-43499-app.so`
+(179,232 bytes; SHA-256
+`EAA3B712449F676878A95CEF8719A25B5CBF7F5E77582C06EE672AED74FC17C5`).
+Its build flags and script are in the same directory. Binary string inspection
+found the `selected_roles` preflight log and no fixed “requires allowed CPUs 6
+and 7” failure message.
+
+This validates the source configuration and build only. The candidate has not
+been staged on the phone or run, so runtime role selection and the COW route
+remain unverified.

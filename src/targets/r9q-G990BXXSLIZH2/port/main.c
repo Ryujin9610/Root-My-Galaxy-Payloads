@@ -1296,10 +1296,13 @@ static pid_t spawn_allocation_keeper(void) {
   }
 }
 
-#if defined(RMG_DIAG_COW_REQUIRE_CPUS_67) && \
-    RMG_DIAG_COW_REQUIRE_CPUS_67
+#if RMG_DIAG_COW_REQUIRE_CPUS_67 || RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
 #if !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY
-#error "CPU 6/7 preflight is restricted to COW-only diagnostics"
+#error "COW affinity preflight is restricted to COW-only diagnostics"
+#endif
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT && \
+    (!RMG_DIAG_COW_DYNAMIC_BIG_ROLES || !RMG_DIAG_COW_STRICT_PLACEMENT)
+#error "role-aware CPU preflight requires strict dynamic COW-only diagnostics"
 #endif
 static unsigned long long rmg_diag_affinity_mask64(const cpu_set_t *mask) {
   unsigned long long bits = 0;
@@ -1559,7 +1562,7 @@ static int rmg_diag_cow_select_big_roles(const cpu_set_t *allowed,
 }
 #endif
 
-static int rmg_diag_cpu67_preflight(void) {
+static int rmg_diag_cow_affinity_preflight(void) {
   rmg_diag_log_process_context();
 
   cpu_set_t inherited, all_cpus, allowed, restored;
@@ -1610,12 +1613,18 @@ static int rmg_diag_cpu67_preflight(void) {
 #endif
   int observer_cpu_available = 0;
   if (allowed_ret == 0) {
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+    int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
+    if (observer_cpu >= 0 && observer_cpu < CPU_SETSIZE)
+      observer_cpu_available = CPU_ISSET(observer_cpu, &allowed);
+#else
     for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
       if (cpu != 6 && cpu != 7 && CPU_ISSET(cpu, &allowed)) {
         observer_cpu_available = 1;
         break;
       }
     }
+#endif
   }
   int strict_roles_allowed = big_roles_ready;
   int strict_pin_tests = big_roles_ready;
@@ -1643,6 +1652,15 @@ static int rmg_diag_cpu67_preflight(void) {
       strict_pin_tests = 0;
   }
 #endif
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+  const char *requirement_mode = "selected_roles";
+  int required_cpus_ready = allowed_ret == 0 && big_roles_ready &&
+      observer_cpu_available && strict_roles_allowed && strict_pin_tests;
+#else
+  const char *requirement_mode = "cpu6_cpu7";
+  int required_cpus_ready = allowed_ret == 0 && cpu6_allowed &&
+      cpu7_allowed && observer_cpu_available;
+#endif
 
   errno = 0;
   int restore_ret =
@@ -1662,10 +1680,12 @@ static int rmg_diag_cpu67_preflight(void) {
   }
 
   pr_info("RMG_COW_CPU_PREFLIGHT inherited=%016llx allowed=%016llx "
-          "allowed_errno=%d cpu6=%d cpu7=%d observer_cpu=%d "
+          "allowed_errno=%d mode=%s required_ready=%d "
+          "cpu6=%d cpu7=%d observer_cpu=%d "
           "strict_roles=%d strict_pin_tests=%d "
           "restore=%d/%d verify=%d/%d restored=%016llx match=%d\n",
-          inherited_bits, allowed_bits, allowed_errno, cpu6_allowed,
+          inherited_bits, allowed_bits, allowed_errno, requirement_mode,
+          required_cpus_ready, cpu6_allowed,
           cpu7_allowed, observer_cpu_available, strict_roles_allowed,
           strict_pin_tests, restore_ret, restore_errno,
           restored_ret, restored_errno,
@@ -1677,10 +1697,15 @@ static int rmg_diag_cpu67_preflight(void) {
                "refusing the exploit route\n");
     return 0;
   }
-  if (allowed_ret != 0 || !cpu6_allowed || !cpu7_allowed ||
-      !observer_cpu_available) {
+  if (!required_cpus_ready) {
+#if RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+    pr_warning("COW role preflight could not verify the selected distinct "
+               "waiter/consumer/helper/observer CPUs; skipping before "
+               "the exploit route\n");
+#else
     pr_warning("COW CPU preflight requires allowed CPUs 6 and 7 plus a "
                "separate observer CPU; skipping before the exploit route\n");
+#endif
     return 0;
   }
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
@@ -1715,16 +1740,15 @@ int run_exploit(int argc, char **argv) {
 #endif
 #endif
 
-#if defined(RMG_DIAG_COW_REQUIRE_CPUS_67) && \
-    RMG_DIAG_COW_REQUIRE_CPUS_67
-  if (!rmg_diag_cpu67_preflight()) {
+#if RMG_DIAG_COW_REQUIRE_CPUS_67 || RMG_DIAG_COW_ROLE_AWARE_PREFLIGHT
+  if (!rmg_diag_cow_affinity_preflight()) {
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-    rmg_diag_checkpoint("cow-cpu67-preflight-skip", 6, 7);
+    rmg_diag_checkpoint("cow-role-preflight-skip", 0, 0);
 #endif
     return 42;
   }
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-  rmg_diag_checkpoint("cow-cpu67-preflight-pass", 6, 7);
+  rmg_diag_checkpoint("cow-role-preflight-pass", 0, 0);
 #endif
 #endif
 
