@@ -6677,3 +6677,73 @@ Evidence: `build/read-only-watches-20261129/watch-1-summary.txt` (SHA-256
 `8A0D374F4F904E04C059EA1B76193E2584BD3E3074C7BBD0F1B01FF0B96E93EB`) and
 `build/read-only-watches-20261129/watches-2-3-summary.txt` (SHA-256
 `1093CF8306E7C772F60203468ACB9D045427AE5400B3CCB487F9427D64A5E100`).
+
+#### Post-reclaim role refresh and handoff run
+
+The next one-attempt guarded build refreshed dynamic helper/consumer roles
+after the 52.981-second kernel-page preparation, immediately before creating
+route workers. Its initial preflight selected helper CPU4 and consumer CPU6
+under mask `0x5f`. After reclaim the effective mask was `0x3f`, so the refreshed
+preflight selected helper CPU4 and consumer CPU5. Exact pin checks passed for
+waiter CPU0, observer CPU1, helper CPU4, and consumer CPU5; the final pre-trigger
+preflight also passed under mask `0x3f` and restored the invoking thread's
+inherited mask `0x1`. This fixes the stale CPU6 selection observed in the prior
+run.
+
+`CMP_REQUEUE_PI` returned `-1` with `errno=35` (`EDEADLK`), and signaling the
+waiter succeeded. The overlay reached pselect, which returned `106` in 916 us.
+The waiter stayed in state `82` at the first sample and at poll 12 with the gate
+open and pselect active; it had zero blocked samples in the 72-sample monitor
+window. The mprotect-helper monitor also recorded zero blocked samples across
+71 polls. The separate mmap locker completed two iterations in 1,552 us.
+
+Compared with the earlier blocked-waiter run, the CPU role layout was the same
+(waiter0/observer1/helper4/consumer5), but the effective mask was narrower
+(`0x3f` versus `0xff`). The earlier run saw the waiter in state `68` at poll 24
+with pselect active, then back in state `82` at poll 48; its live wait channel
+was `do_page_fault`, and pselect returned `109` in 805 us. Its first mprotect
+call entered 26 us after `PSELECT_BEFORE`. In the present run the first
+mprotect call entered 51 us before `PSELECT_BEFORE` and returned 35 us before
+pselect returned. The current COW trace uses a 50-us headstart after the
+handoff marker; the earlier delayed path did not wait for that marker, allowing
+pselect to begin before the helper's 75-us-delayed mprotect call. This timing
+order difference is a plausible explanation for the changed waiter state, but
+the runs also had different effective CPU masks and remain a comparison rather
+than a controlled proof.
+
+The output mapping changed from file-backed to anonymous in pagemap, and smaps
+anonymous memory rose from 0 to 4 KiB. However, soft-dirty stayed clear even
+after the diagnostic control write, so that bit is not a reliable signal on
+this kernel. The full 16-MiB canary scan covered all 512 chunks and found no
+changed bytes. The readiness walk made zero calls, the CFI readiness check
+missed at step 42, and the build stopped before CFI, physical read/write, root,
+or KernelSU loading. RMG downloaded and verified its KernelSU service before
+the attempt, as its wrapper normally does, but the diagnostic payload did not
+load it. The payload supervisor logged one attempt (`1/1`); RMG also printed a
+generic `attempts=24` route setting, but no second payload invocation appeared
+before the failure screen. The phone remained booted on kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`, battery saver was off, and KernelSU
+remained not loaded.
+
+A read-only post-run snapshot still showed CPUs 0-7 online and battery saver
+was off. Shizuku's per-thread mask had rotated to `0x6f` after the attempt.
+This is consistent with the earlier watch and does not invalidate the in-run
+`0x3f` preflight and exact pin checks. The snapshot is
+`device-post-run.txt` (SHA-256
+`FAA2B4A60FA0680AE4D0DF7A89133A3A19BCE4B970BAD3FA5E4D3F10104B9B41`).
+
+This result supports the next timing comparison: keep post-reclaim role
+refresh, but restore the delayed-helper ordering so pselect starts before the
+75-us-delayed mprotect call. Keep the same one-attempt and stop-before-CFI
+guards.
+
+The AArch64 artifact is
+`build/pi-waiter-post-reclaim-refresh-20261129/rmg-pi-waiter-post-reclaim-refresh-20261129.so`
+(167,880 bytes; SHA-256
+`B8F5B74653DCC921A1237F557334A659BF3E8AA91C93191D22932E906DBA633D`). Its
+build-flags file records the exact diagnostic limits and has SHA-256
+`47F396BF48A1C95847075A9B9FA1FFF36BD9214E813740CA018BF1D5E3BC1042`.
+Captured RMG log: `phone-run-log.txt` (SHA-256
+`05BA4046C36A2D757BFC3D42E14477AA0E8F58DAA5CAF89892D3DDBA92A4A87E`); final
+UI hierarchy: `phone-run-final.xml` (SHA-256
+`72D33FF6AEB24B7B76147B9DECF36BF3F4ADB0B2451A98D07DDEB44198A32211`).

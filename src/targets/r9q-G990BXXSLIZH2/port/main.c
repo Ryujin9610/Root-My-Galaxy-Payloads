@@ -1087,6 +1087,36 @@ void run_main_route_threads(void) {
   atomic_store(&ghost_bug_armed, 0);
   atomic_store(&waiter_futex_returned, 0);
 
+#if RMG_DIAG_PI_STRICT_PLACEMENT && RMG_DIAG_PI_DYNAMIC_BIG_ROLES
+  /* Kernel-page reclaim can take long enough for the effective WALT mask to
+   * change after the exploit-entry preflight. Pick fresh big-core roles now,
+   * before creating the consumer thread, then retain the pre-trigger check. */
+  __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, -1, __ATOMIC_RELEASE);
+  __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, -1, __ATOMIC_RELEASE);
+  pr_info("RMG_PI_DYNAMIC_ROLE_REFRESH phase=post-reclaim begin=1\n");
+  if (!rmg_diag_pi_role_preflight(0)) {
+    pr_warning("strict post-reclaim PI role preflight failed; stopping "
+               "before route workers\n");
+    rmg_diag_record_placement_error(ENODEV);
+    atomic_store(&route_done, 1);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("pi-role-post-reclaim-stop", 0, ENODEV);
+#endif
+    return;
+  }
+  pr_info("RMG_PI_DYNAMIC_ROLE_REFRESH phase=post-reclaim helper=%d "
+          "consumer=%d pass=1\n",
+          __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu, __ATOMIC_ACQUIRE),
+          __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu, __ATOMIC_ACQUIRE));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("pi-role-post-reclaim-pass",
+                      __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu,
+                                      __ATOMIC_ACQUIRE),
+                      __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
+                                      __ATOMIC_ACQUIRE));
+#endif
+#endif
+
   extern int overlay_block_pipe[2];
   if (overlay_block_pipe[0] < 0) {
     int tmp[2];
