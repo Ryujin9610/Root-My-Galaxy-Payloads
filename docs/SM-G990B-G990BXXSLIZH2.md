@@ -7080,3 +7080,63 @@ the COW-only guard deliberately prevented the PI walk, CFI, physical
 read/write, and root stages. The next useful work is an offline source trace
 of the consumer/walk trigger and its timing. No second device attempt was
 made.
+
+### Scheduler trigger and PI-walk source trace (2026-11-29)
+
+The locally available kernel tree at
+`/home/mick/src/sm-g990b-lizh2-osrc` reports Linux `5.4.289` in its top-level
+Makefile. Its `arch/arm64/configs/vendor/r9q_eur_openx_defconfig` enables
+`CONFIG_PREEMPT`, `CONFIG_FUTEX_PI`, `CONFIG_RT_MUTEXES`, and
+`CONFIG_UCLAMP_TASK`, which match the phone's reported kernel line and the
+EUX r9q target. The extracted tree has no Git metadata or embedded firmware
+release identifier, so this is a kernel-version/device-config match; its
+identity as the exact `G990BXXSLIZH2` source drop is not independently
+verified.
+
+The source path begins in `futex_wait_requeue_pi()`: it allocates an
+`rt_mutex_waiter` on the waiting thread's stack and stores its address in the
+futex queue. `futex_requeue()` passes that waiter and the sleeping task to
+`rt_mutex_start_proxy_lock()` for the PI mutex. This is the source-level link
+between the sleeping waiter and its `pi_blocked_on` chain.
+
+The readiness route's monitor thread, rather than the generic consumer
+thread, performs the normal trigger. The generic consumer is stopped for this
+route (`punch_consume_stop=1`, `punch_consume_go=0`); its
+`consumer baseline self-sched_setattr` log is only a baseline call on the
+consumer itself. In a non-COW readiness build, the monitor checks that
+`pselect` is still active and then calls `sched_setattr` on the waiter TID
+while observing the wait. In the COW-only build, it captures the blocked
+snapshot and continues before that call.
+
+The kernel's `__sched_setscheduler()` has an unchanged-settings shortcut. If
+the policy and nice value are unchanged and no util-clamp flag is present, it
+returns before `rt_mutex_adjust_pi()`. `sched_getattr()` returns the current
+uclamp values but does not set the util-clamp request flags, so the payload's
+ordinary no-change helper takes this shortcut. The guarded uclamp helper sets
+the util-clamp flags, which bypasses that particular shortcut; after
+successful scheduler updates, the kernel calls `rt_mutex_adjust_pi()`.
+
+That call still does not guarantee a chain walk. `rt_mutex_adjust_pi()` first
+returns if the task has no `pi_blocked_on` waiter or if its priority and, for
+deadline tasks, deadline compare equal to the waiter. If they differ, it
+calls `rt_mutex_adjust_prio_chain()`, which rechecks the waiter/lock
+relationship and equality. For this `RT_MUTEX_MIN_CHAINWALK` call, equal
+priority is a stop condition. Only after those checks does the walk lock the
+waiter's lock and inspect its top waiter; subsequent requeue operations update
+the waiter's priority/deadline and the owner's PI-waiter tree. Thus a
+successful `sched_setattr` return or a short syscall duration is not evidence
+that the fake-lock tree was reached. The `rt_mutex_top_waiter(fake_lock)`
+lookup implicated by the earlier panic is downstream of these gates.
+
+The 11:29:51–11:32:30 run observed waiter TID 30323 in state `68` once across
+66 monitor polls; its `wchan=do_page_fault` sample completed 81 microseconds
+after capture began, and `pselect` lasted 6,023 microseconds. It logged
+`blocked=1`, `sched=0/0`, and `calls=0 success=0 walk_us=0`. Those zeroes are
+expected: the build had `RMG_DIAG_COW_ONLY=1`, and the monitor explicitly
+skipped the scheduler call. The run confirms the seeded fields at the blocked
+checkpoint, but supplies no evidence about either scheduler gate or the PI
+walk. It did not reboot the phone or attempt CFI, physical read/write, or root.
+
+The next analysis should classify the existing guarded uclamp/PI-probe logs
+against these gates, separating syscall success from evidence of a waiter
+chain mutation. No new device attempt is implied by this source trace.
