@@ -104,6 +104,16 @@ void rmg_diag_checkpoint_text(const char *stage,
      !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
 #error "uclamp trigger diagnostic requires PI-probe, fops-readback, and durable-log guards"
 #endif
+#if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
+    RMG_DIAG_RAW_PAYLOAD_SNAPSHOT && \
+    (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+     !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     (defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) && \
+      RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     (defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY))
+#error "raw payload snapshots require app COW-only mode with the scheduler and CFI triggers disabled"
+#endif
 #if defined(RMG_DIAG_UCLAMP_NICE_STEP) && RMG_DIAG_UCLAMP_NICE_STEP && \
     (!defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
      !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
@@ -699,6 +709,10 @@ void prepare_pselect_fdsets(fd_set *in, fd_set *out, fd_set *ex);
 int prepare_route_craft(void);
 void do_pselect_fake_lock_route(void);
 void do_readiness_pause_route(void);
+#if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
+    RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
+void route_payload_snapshot(const char *stage);
+#endif
 
 int slide_leak_kernel_base(void);
 #if defined(APP_PAYLOAD) && APP_PAYLOAD

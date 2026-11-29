@@ -6937,3 +6937,61 @@ payload construction or reclaim placement; a good first snapshot followed by
 a bad second one localizes the change to the pselect/COW interval. The current
 canary reports mutated entries only and runs after pselect returns, too late
 for this panic. Do not rerun the unchanged scheduler-trigger candidate.
+
+### COW-only raw snapshot run (2026-11-29)
+
+One controlled run used `rmg-raw-payload-snapshot-only.so` (166,736 bytes,
+SHA-256
+`37dec6fc5d29ac28a229e552761b5c579e5f51d1b25d97243f8286261d81d20c`). RMG
+confirmed the imported local payload; its app-private copy matched this hash.
+The install-history record is
+`4d97e547-5736-492f-8e15-bd70227dceaf` (`usedShizuku=true`). The payload was
+compiled for Android API 30/AArch64 with COW-only, durable-log, and COW-trace
+guards. It stopped before the scheduler trigger, CFI, physical read/write,
+root, and KernelSU loading. RMG's runtime log reported `pte_mb=64`, so its
+timing should not be treated as a direct comparison with earlier 512-MiB COW
+runs.
+
+The post-reclaim and post-pselect `MSG_PEEK` reads each returned 16,420,480 of
+16,777,216 requested bytes: 501 of 512 order-3 chunks, followed by a 3,712-byte
+tail. The canary reported zero changed chunks. In the raw rows, `root` and
+`left` matched `fake_w0`, and `w0_lock` matched `fake_lock` throughout both
+captured spans. The scan did not cover the final 11 chunks.
+
+**Correction:** the first build's raw column labelled `owner` was not the fake
+mutex owner. It reused the existing `owner` variable, which reads the fake
+file-operations table's `owner` at `FOPS_TABLE_OFF + FOPS_OWNER_OFF`. That value
+is zero by design, so the recorded `seed_ok=0` is not evidence that the mutex
+owner was zero. `prepare_skb_payload()` seeds the fake mutex owner at
+`LOCK_OFF+0x18` as `fake_task | 1`. The corrected source reads that field into
+`lock_owner`, reports the file-operations value separately as `fops_owner`,
+and numbers scanned chunks from zero. The corrected, not-yet-run artifact is
+`build/raw-payload-snapshot-owner-fix-20261129/rmg-raw-payload-snapshot-owner-fix.so`
+(166,832 bytes; SHA-256
+`11c7f1008f0e070752cadcfc47f53d99a5e0b8eda2e71b1f24e035072b63c7f5`).
+
+The waiter did not reach the blocked state in this run. `pselect()` returned
+109 in 100 microseconds; the readiness monitor sampled 10 times with
+`blocked_samples=0`, `first_state=82`, and `last_state=82` (`R`, runnable).
+The `pselect-blocked-no-sched` snapshot therefore never fired; the available
+second readback is the post-pselect snapshot. The COW mapping changed from
+present/file-backed to present/anonymous, while the route summary recorded
+`blocked=0 sched=0/0`. No scheduler setter was called. RMG's record ended with
+`result=Failed`, `failureStage=Exploit`, and code 255 because the diagnostic
+intentionally provides no root stage; no KernelSU module was loaded. The local
+payload override was cleared afterward so a future normal run does not select
+this diagnostic automatically.
+
+After the attempt, ADB still reported `sys.boot_completed=1`; the phone did not
+reboot or panic again, and battery saver remained off. The boot-reason property
+still reported `kernel_panic,null` from the preceding crash. The RMG record is
+saved locally as
+`build/raw-payload-snapshot-only-20261129/device-run.json` (SHA-256
+`eb3bdce2903c80c5b30f57ed5ed77cc115dfc1a26d0adddf1281c61d0998ccc9`).
+
+The run confirms stable waiter-tree and fake-waiter-lock words in the captured
+spans after reclaim and after pselect, but it does not show their values at a
+blocked waiter checkpoint, and the first build did not record the mutex owner.
+The next diagnostic needs the corrected owner capture and a wait-state window
+that actually observes the waiter in `D`; no second device attempt is included
+in this record.

