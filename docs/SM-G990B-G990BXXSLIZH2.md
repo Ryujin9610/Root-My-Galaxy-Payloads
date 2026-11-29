@@ -7265,12 +7265,14 @@ was not recorded as a payload run; the attempt described here started after
 the phone reconnected.
 
 The payload passed controlled reclaim and reached the COW readiness gate, but
-the target waiter never blocked. The observer recorded `blocked_samples=0`
-with state `82` (`S`) throughout. The mmap locker returned 0 after two
-iterations and about 1,280 microseconds. Consequently, the readiness walk
-reported `calls=0 success=0`, and the scheduler/uclamp setter was never
-invoked. This attempt therefore does not exercise the PI requeue or determine
-whether that operation can mutate the fake waiter.
+the target waiter never blocked. The observer recorded `blocked_samples=0`;
+its samples reported state value `82`. The source reads the raw state character
+from `/proc/self/task/<tid>/stat`, so decimal `82` is ASCII `R` (runnable), not
+`S`. The mmap locker returned 0 after two iterations and about 1,280
+microseconds. Consequently, the readiness walk reported `calls=0 success=0`,
+and the scheduler/uclamp setter was never invoked. This attempt therefore does
+not exercise the PI requeue or determine whether that operation can mutate the
+fake waiter.
 
 The full post-pselect canary remained unchanged: `changed=0`, with all reported
 lock, task-PI, waiter-tree, waiter-PI, identity, and priority mutation counters
@@ -7282,3 +7284,40 @@ RMG failure code is generic; the useful finding is that this build still did
 not produce a blocked waiter, so the next comparison should focus on the
 readiness/mprotect timing and the conditions that previously yielded a
 blocked waiter, before changing the requeue logic.
+
+### Comparison with earlier blocked-waiter captures (2026-11-29)
+
+The retained checkpoint for the 29 November run is
+`build/canary-waiter-fields-pi-uclamp-20261129/run-checkpoint.log` (19,824
+bytes; SHA-256
+`AC6F31DA73B0C8F98F9C808032BC54EB3FC1030CF9E017C6C50CB931A49056C7`). It
+was copied from `/data/local/tmp/rmg-pipe-oracle-checkpoint.log` after the
+attempt. Source inspection confirms that `state` is the raw character from
+`/proc/<tid>/stat`: `82` is `R`, and `68` is `D`.
+
+| Capture | Waiter observation | Observer CPU | `pselect()` | mmap/mprotect helper |
+| --- | --- | --- | ---: | ---: |
+| 26 Nov PI-helper trace | `R` at polls 1 and 8; `D` at poll 78 | CPU 1 observed | 2,858 µs | 4,780 µs |
+| 28 Nov COW-only blocked-waiter run | `D` at poll 24 (`do_page_fault`), back to `R` by poll 48 | CPU 1 configured | 805 µs | 1,411 µs |
+| 29 Nov full-waiter-canary run | `R` at polls 1 and 8; 40 polls total, zero blocked samples | CPU 0 observed | 667 µs | 1,280 µs |
+
+The 28 November run pinned the waiter to CPU 0, consumer to CPU 5, helper to
+CPU 4, and observer to CPU 1; it also required strict placement, required
+CPUs 6 and 7, and used a 75-microsecond mprotect delay. Its Shizuku parent mask
+was `0xff` during the recorded background samples. The 29 November profile
+kept the 512-MiB region, enabled consumer affinity, and selected helper core
+4, but did not set explicit waiter or observer CPUs, strict placement, or the
+75-microsecond delay. Its durable checkpoint places the observer on CPU 0 at
+the recorded polls; it does not record the waiter's actual CPU or the full
+effective affinity masks. The 26 November capture independently shows the
+observer on CPU 1 when it sampled the waiter in `D` at poll 78.
+
+The new run's pselect and helper intervals were both shorter than those in the
+28 November blocked sample, and much shorter than the 26 November capture. The
+waiter was still `R` at the first active-window sample in the new run, and no
+blocked sample followed. Observer placement, waiter pinning, helper timing,
+and the presence of the 75-microsecond delay differ across these builds, so
+these captures do not isolate which condition produced the transient `D`
+state. They do show that the latest run's generic code-255 result is explained
+by the readiness gate never observing a blocked waiter; it is not evidence of
+a failed PI requeue mutation.
