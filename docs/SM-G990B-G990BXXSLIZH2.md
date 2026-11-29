@@ -8058,16 +8058,25 @@ physical read/write, root, and KernelSU loading remained disabled. RMG rendered
 the nonzero diagnostic exit as “Failed at: Running kernel exploit” with outer
 code 255; that screen does not mean a root attempt was made.
 
-There is an RMG log-label discrepancy to keep in view: the Settings import
-dialog displayed
-`rmg-cow-monitor-startup-dynamic-refresh-20261129.so`, while the Install
-screen's captured output named the earlier
-`rmg-pi-fops-readback-only-20261127.so` and labeled it
-`diagnostic=fops-readback-only`. The durable trace contains this build's
-unique `cow-role-post-reclaim-pass` and
-`readiness-observer-helper-refresh` stages, so the updated source path did
-execute; the app's displayed payload label remains stale or otherwise
-unresolved. Do not use that label as proof of which binary ran.
+The apparent payload-label mismatch was a stale Install-screen snapshot, not
+an older payload execution. That screen still displayed a previous run's
+`rmg-pi-fops-readback-only-20261127.so` / `diagnostic=fops-readback-only`
+output. The newest RMG History record is
+`6b56dcf0-96e8-419e-a5a7-b4900b31e0f8` (started 23:47:05, completed 23:49:18);
+its saved log explicitly says
+`Using local payload: rmg-cow-monitor-startup-dynamic-refresh-20261129.so`,
+`diagnostic=cow-only`, and `cfi_write_pipe_physrw_root=disabled`. Its payload
+child PID `16507` matches the durable checkpoint's `exploit-entry` record.
+
+The app-private preference `shared_prefs/appearance.xml` also records the
+new local filename, and
+`files/local-payload/local-exploit.so` is 190,704 bytes with the exact local
+candidate SHA-256
+`0DC21D906491FE1E749CEBBBDEF485DB7EDE3FFD967DBE2812E8E1C8FBAB625D`. These
+checks confirm that RMG staged and executed the intended candidate. Its
+separate `payload origin=downloaded` field still conflicts with the explicit
+local-payload log line; that field is not a reliable artifact identity and
+its narrower meaning remains unclear.
 
 The phone stayed booted. Its uptime advanced continuously from about 2,335 to
 2,570 seconds, `sys.boot_completed` remained `1`, and power saver remained
@@ -8079,6 +8088,9 @@ The 45,222-byte durable checkpoint copy is
 `build/cow-monitor-startup-dynamic-refresh-20261129/one-shot-run/rmg-pipe-oracle-checkpoint.log`
 (SHA-256
 `EF0A64096ED1D02A0EAE637D3180AF5FC0E13C53C9CC37DC4E33A2BF7F4DE509`). The
-RMG result screenshot and UI dump are in the same local build directory. They
-are not committed. This run validates the CPU-role refresh, but it does not
-measure full exploit/root reliability or KernelSU availability.
+initial Install-screen screenshot and UI dump in that directory are stale: they
+show the previous attempt. The later History detail screenshot and UI dump
+(`phone-history-detail.png`, `rmg-history-detail.xml`) show the run identified
+above. These local captures are not committed. This run validates the CPU-role
+refresh, but it does not measure full exploit/root reliability or KernelSU
+availability.
