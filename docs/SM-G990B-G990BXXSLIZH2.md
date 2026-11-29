@@ -6747,3 +6747,27 @@ Captured RMG log: `phone-run-log.txt` (SHA-256
 `05BA4046C36A2D757BFC3D42E14477AA0E8F58DAA5CAF89892D3DDBA92A4A87E`); final
 UI hierarchy: `phone-run-final.xml` (SHA-256
 `72D33FF6AEB24B7B76147B9DECF36BF3F4ADB0B2451A98D07DDEB44198A32211`).
+
+#### Pselect-first timing comparison candidate (prepared, not run)
+
+The next candidate keeps the post-reclaim dynamic CPU-role refresh and restores
+the earlier delayed-helper ordering. The mprotect helper again publishes its
+start marker before the durable checkpoint. With a positive
+`RMG_DIAG_COW_MPROTECT_DELAY_USEC`, the waiter no longer waits for that marker
+before entering the pselect path; the configured 75-us helper delay is intended
+to let pselect start first. Builds without a positive delay still wait for the
+helper-start marker. The COW-trace headstart remains 50 us.
+
+The 167,864-byte AArch64 candidate is
+`build/pi-waiter-post-reclaim-pselect-first-20261129/rmg-pi-waiter-post-reclaim-pselect-first-20261129.so`
+(SHA-256 `9DB4AD06CCC716A080FA5E3851878C2B0BA591A7451206A2322ED95B9FBA0E6F`).
+It was compiled with NDK 27.1.12297006 for Android API 30. Ten compiler
+warnings were unused-function warnings in existing diagnostic or disabled-route
+helpers. The build flags are recorded in the adjacent `build-flags.txt` file.
+
+The candidate is staged on the phone and selected as RMG's local payload, but
+has not been run. It is configured for a single payload attempt and stops
+before CFI, physical read/write, root, and KernelSU loading. RMG's confirmation
+screen still describes the generic GitHub flow; the local-payload setting is
+selected, while RMG may still download and verify its KernelSU service as part
+of its wrapper.

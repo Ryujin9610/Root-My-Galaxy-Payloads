@@ -1455,14 +1455,13 @@ static void *readiness_mmap_lock_thread(void *arg) {
   errno = 0;
 #if defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE
   readiness_trace_mark(READINESS_TRACE_MPROTECT_BEFORE, 0);
+  atomic_store_explicit(&ctx->mprotect_started, 1, memory_order_release);
 #endif
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("readiness-mprotect-start", ctx->region_len,
                       syscall(SYS_gettid));
 #endif
 #if defined(RMG_DIAG_COW_TRACE) && RMG_DIAG_COW_TRACE
-  /* Publish the handoff only after logging, immediately before the syscall. */
-  atomic_store_explicit(&ctx->mprotect_started, 1, memory_order_release);
   unsigned long mprotect_call_index = 0;
   int prot = PROT_READ;
   ctx->ret = 0;
@@ -3453,15 +3452,16 @@ void do_readiness_pause_route(void) {
       __asm__ volatile("yield" ::: "memory");
     rmg_diag_checkpoint("readiness-monitor-sample-before-mprotect",
                         monitor.tid, monitor.first_state);
-    /* Release the helper when the waiter is ready, then wait until it reaches
-     * the instruction boundary just before mprotect. The fixed headstart
-     * below gives that syscall time to acquire the mmap lock, but the marker
-     * does not claim the lock has already been acquired. */
+    /* Delayed builds intentionally let the configured helper delay put
+     * pselect first; non-delayed builds wait for the helper-start marker. */
     atomic_store_explicit(&cow_ctx.release_mprotect, 1,
                           memory_order_release);
+#if !defined(RMG_DIAG_COW_MPROTECT_DELAY_USEC) || \
+    RMG_DIAG_COW_MPROTECT_DELAY_USEC <= 0
     while (!atomic_load_explicit(&cow_ctx.mprotect_started,
                                  memory_order_acquire))
       __asm__ volatile("yield" ::: "memory");
+#endif
 #endif
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
     rmg_diag_checkpoint("readiness-cow-entered", route_attempt, 0);
