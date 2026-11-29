@@ -7321,3 +7321,64 @@ these captures do not isolate which condition produced the transient `D`
 state. They do show that the latest run's generic code-255 result is explained
 by the readiness gate never observing a blocked waiter; it is not evidence of
 a failed PI requeue mutation.
+
+### Strict-affinity COW-only reproduction (2026-11-29)
+
+The follow-up candidate was built to match the 28 November COW-only waiter
+profile, including explicit waiter/consumer/helper/observer CPUs, strict role
+pin verification, the CPU 6/7 guard, a 512-MiB PTE region, and a 75-microsecond
+mprotect delay. The artifact is
+`build/cow-only-affinity-repro-20261129/cve-2026-43499-app.so` (176,856 bytes;
+SHA-256
+`7C289E6883C7E2649B730528F1DBA2A2EDBC6A14B96856B94D8FCBBB59A6C50E`). Its
+build flags are recorded in
+`build/cow-only-affinity-repro-20261129/build-flags.txt`.
+
+The first RMG launch stopped at the strict CPU preflight: the Shizuku parent
+mask was `0x5f`, excluding CPUs 5 and 7. It exited with payload status 42
+before entering controlled reclaim or the COW route. A brief, temporary
+four-worker CPU load then made the Shizuku mask `0xff` and left CPUs 4, 6, and
+7 unisolated. The next single payload attempt inherited `0xff`; CPU 6 and 7
+were available, and strict pin checks verified waiter 0, consumer 5, helper 4,
+and observer 1. The preflight restored the original `0xff` mask successfully.
+The temporary workers were stopped immediately after the run; no workers
+remained. The highest observed application-processor temperature was 59.5 °C,
+with Android thermal status 0.
+
+This attempt reached controlled reclaim and the COW readiness route. The
+waiter was TID 32060. Its state was `82` (`R`, runnable) at poll 1 before the
+gate and at poll 6 with the gate and pselect active. The passive observer was
+pinned to CPU 1 and recorded 47 samples; its first and last waiter states were
+both `82`. The readiness proof reported `blocked_samples=0`,
+`first_state=82`, and `last_state=82`. A separate state event reported the
+mprotect-helper, TID 32064, in state `68` (`D`, uninterruptible sleep) at poll
+52 while the gate and pselect were active. That blocked sample belonged to
+the helper, not the target waiter.
+
+The COW page transition itself was visible: the pre-pselect pagemap entry was
+file-backed (`file=1`), while the post-pselect entry was anonymous
+(`file=0`) and exclusive. However, the route's waiter proof still had zero
+qualifying blocked samples. It reported `readiness-cow walk calls=0`,
+`success=0`, and `walk_us=0`; the full waiter canary had `changed=0`. The
+overlay summary was `ret=118`, `pselect_us=766`, `lock_us=1373`, `blocked=0`,
+and `sched=0/0`. This build deliberately skipped the scheduler/uclamp setter
+and was guarded with `cfi_write_pipe_physrw_root=disabled`; it did not obtain
+root. The generic `readiness-cow cfi miss` status was `step=33 errno=0`; it is
+not evidence that the CFI stage ran, because the COW-only guard disabled that
+stage. RMG ended with its generic code 255, and a read-only check afterward
+confirmed `/dev/ksu` was absent.
+
+Compared with the 28 November blocked-waiter capture, the displayed pselect
+and helper intervals were close: 766 versus 805 microseconds for pselect and
+1,373 versus 1,411 microseconds for the helper/lock interval. Matching the
+CPU profile and 75-microsecond delay therefore did not reproduce the waiter's
+transient `D` state. This run did reproduce the COW page transition, while
+showing that the mprotect-helper can block even when the waiter remains
+runnable. The next timing comparison should distinguish helper blocking from
+waiter blocking and align each state sample with the gate, pselect, and
+mprotect entry/return timestamps.
+
+The complete local RMG trace is retained at
+`build/cow-only-affinity-repro-20261129/run-result-20261129.log` (29,489 bytes;
+SHA-256
+`35FAB18AAC2111CBE8B727EEDAEBA8BB878F6FDEE0BB9A073A11D5542F922763`).
