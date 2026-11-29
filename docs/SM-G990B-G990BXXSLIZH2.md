@@ -6874,3 +6874,66 @@ Evidence is in `build/pi-waiter-post-reclaim-pselect-first-20261129/`:
   `731BDCC353CEB88ED11957879DD3A9A0E39B11B78B4D6B10FC71DB7386340FF1`) and
   `phone-ui-run-start.xml` (SHA-256
   `0B6EFAF155C7B19DF046A4E6B597998BADFE5534A1AF34B531134BC62B7AF7AD`).
+
+#### Source trace of the invalid cached waiter (2026-11-29)
+
+The exact files named by the candidate's compiler output are
+`src/targets/r9q-G990BXXSLIZH2/port/util.c` and `port/fops.c`, with offsets
+from the matching target profile. Their pointer arithmetic matches the panic:
+
+```text
+base        = leaked_mm & ~(ORDER3_SIZE - 1)
+payload     = base + SKB_DATA_DELTA = base - 0xe80
+fake_lock   = payload + LOCK_OFF   = base + 0x1390
+fake_w0     = payload + W0_OFF     = base + 0x14d0
+fake_w0     = fake_lock + 0x140
+```
+
+Here `LOCK_OFF=0x2210`, `W0_OFF=0x2350`, and `SKB_DATA_DELTA=-0xe80`. The
+run's `readiness-attempt-start` checkpoint supplies `base=0xffffff8080fb8000`,
+so the computed `fake_lock=0xffffff8080fb9390` agrees with both the preflight
+checkpoint and panic register `x23`. This resolves the apparent difference
+between the page-relative displacement (`0x1390`) and profile `LOCK_OFF`
+(`0x2210`): the latter is relative to the payload base, which is `0xe80` below
+the logged page base.
+
+`prepare_skb_payload()` writes both fake-lock waiter-tree pointers at payload
+offsets `LOCK_OFF+0x08` and `LOCK_OFF+0x10`, both set to `fake_w0`; it also
+seeds the owner and writes `fake_lock` into the fake waiter's `lock` field.
+Because the skb data base is offset by `-0xe80`, the intended `rb_leftmost`
+word lands at `base+0x13a0`, exactly `fake_lock+0x10`. The code repeats this
+layout for each order-3 chunk in the send buffer. These calculations show no
+static offset mismatch in the compiled target profile. They do not prove the
+kernel later dereferenced the same reclaimed bytes: the preflight only checks
+returned fd-set words, not the fake mutex contents.
+
+The matching futex source confirms that `futex_requeue()` passes
+`&pi_state->pi_mutex` to `rt_mutex_start_proxy_lock()`. Its EDEADLK cleanup's
+`remove_waiter()` dequeues from that real PI mutex and clears
+`current->pi_blocked_on`, rather than the sleeping waiter's
+`waiter->task->pi_blocked_on`. That explains the stale waiter-chain pointer,
+but it does not directly store into the later fake lock's `rb_leftmost` field:
+the rollback is operating on the PI-state mutex before the pselect overlay
+substitutes `fake_lock` into the stale waiter's `lock` field.
+
+In `rt_mutex_adjust_prio_chain()`, the task's stale `pi_blocked_on` supplies
+the waiter, and `waiter->lock` supplies `fake_lock`. The function then calls
+`rt_mutex_top_waiter(lock)` to get `prerequeue_top_waiter` before that loop
+iteration's `rt_mutex_dequeue()` and `rt_mutex_enqueue()`. Thus those two
+operations in the faulting iteration did not create `0x2ad`; the bad value was
+already present at that lookup. The source cannot rule out an earlier walk or
+concurrent writer, and the run has no pre-trigger readback, so the writer
+remains unknown. The leading candidates are incorrect reclaimed-page contents
+or mapping, an overwrite during the pselect/COW window, or an earlier
+concurrent tree operation.
+
+The next diagnostic should keep the scheduler trigger disabled and extend the
+existing non-destructive `MSG_PEEK` canary to print the raw root, leftmost,
+owner, and fake-waiter `lock` words for each scanned chunk even when they match
+the expected seed. Capture once immediately after page reclamation and again
+from the monitor immediately before the scheduler trigger, then leave through
+a controlled diagnostic wake/abort path. A bad first snapshot points to
+payload construction or reclaim placement; a good first snapshot followed by
+a bad second one localizes the change to the pselect/COW interval. The current
+canary reports mutated entries only and runs after pselect returns, too late
+for this panic. Do not rerun the unchanged scheduler-trigger candidate.
