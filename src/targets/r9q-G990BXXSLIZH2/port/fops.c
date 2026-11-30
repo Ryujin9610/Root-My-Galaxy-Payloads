@@ -1846,7 +1846,8 @@ static void *readiness_mmap_lock_thread(void *arg) {
       pin_errno = effective_errno ? effective_errno : EINVAL;
     }
   }
-  ctx->affinity_errno = locker_core == target_core ? 0 : pin_errno;
+  int locker_verified = target_core >= 0 && locker_core == target_core;
+  ctx->affinity_errno = locker_verified ? 0 : pin_errno;
   ctx->affinity_core = locker_core;
   ctx->affinity_cpu = current_cpu;
   ctx->affinity_mask = effective_ret == 0
@@ -1856,7 +1857,7 @@ static void *readiness_mmap_lock_thread(void *arg) {
           "set=%d/%d effective=%016llx/%d current=%d verified=%d "
           "allowed=%016llx inherited=%016llx\n",
           target_core, pin_ret, pin_errno, ctx->affinity_mask,
-          effective_errno, current_cpu, locker_core == target_core,
+          effective_errno, current_cpu, locker_verified,
           restored_bits,
           inherited_ret == 0
               ? readiness_affinity_mask64(&inherited_mask) : 0);

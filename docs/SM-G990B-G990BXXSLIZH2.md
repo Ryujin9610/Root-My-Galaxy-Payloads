@@ -8141,8 +8141,8 @@ role is available, it aborts the route before the COW operation.
 This option uses the existing readiness-pause PI route so the active COW/mmap
 helper participates in role selection. It does not enable the COW-only or
 CFI-only stop guards. The downstream exploit, physical read/write, CFI, root,
-and KernelSU stages remain unverified with this new placement option; no
-device execution has been performed with the candidate.
+and KernelSU stages were not reached in the first device run; that attempt is
+recorded below.
 
 The candidate compiled with Android NDK r27c (Clang 18.0.3) for Android API
 30 as an ARM64 shared object. It is
@@ -8152,5 +8152,100 @@ The candidate compiled with Android NDK r27c (Clang 18.0.3) for Android API
 build used `RMG_PI_DYNAMIC_ROLE_PLACEMENT=1` and durable checkpoints. The ELF
 and role-selection/checkpoint strings were inspected. Compilation succeeded
 with non-fatal unused-static-function warnings in the existing `util.c`,
-`fops.c`, and `root.c` sources. The candidate is local and was neither copied
-to the phone nor executed.
+`fops.c`, and `root.c` sources. This candidate was copied to the phone and run;
+the result is recorded below.
+
+#### Full-route dynamic placement runtime attempt (2026-11-30)
+
+RMG run `fc74ecd5-1ec2-4364-827e-a3bc4df64570` ran from 01:06:39 to 01:16:42
+on the target SM-G990B, Android 16 / API 36, kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`. Shizuku was running and granted.
+RMG's saved log explicitly says it used local payload
+`rmg-full-route-dynamic-role-placement-20261130.so`; the imported app-private
+file's SHA-256 matched the 164,960-byte build above
+(`BA60E077D1F89B40E0D80C5DEA24E903A8925A30A7579A8BDA7D8D5A07428FEF`). The
+run's source record identifies commit `6014da48af04cca9dbc2ce1e10c86474ca59da53`.
+The separate RMG `payload origin=downloaded` field conflicts with the same
+record's explicit local-file line, so that field remains ambiguous.
+
+The payload started as UID 2000, passed the entry role preflight and KASLR
+leak, and completed four configured readiness route attempts. The first
+effective mask was `0x6f`; it selected helper CPU 5 and consumer CPU 6, and
+all three preflight pins passed. After reclaim the mask was `0xdf`, selecting
+helper CPU 4 and consumer CPU 6; the pre-trigger recheck passed. The mmap
+helper later observed `0x6f`, moved the helper role from CPU 4 to CPU 5, and
+verified the exact pin. This confirms the live helper fallback can adapt to
+the post-reclaim mask change.
+
+On attempts 2 and 3, the mmap helper's live mask was `0x3f`, which excluded
+the selected consumer CPU 6. The selector correctly returned no helper role,
+but the original result check compared `locker_core == target_core`; both
+were `-1`, so it incorrectly reported the pin as verified and let the route
+continue. Attempt 4 used mask `0x5f`, selected helper CPU 4, and verified that
+pin. This fail-closed accounting bug is fixed in the source change below.
+
+None of the four readiness walks reported consumer calls or successes; each
+had `calls=0 success=0`, so `route_signal=0` and CFI was skipped at status 33.
+The run ended at “Running kernel exploit” with RMG code 255. The pipe/physical
+read-write summary says `done=0 root=0`; no root transition or KernelSU driver
+load was reported. Afterward the phone remained booted on the same kernel,
+battery saver was off, and `/dev/ksu` and `/proc/ksu` were absent. The existing
+KernelSU manager app (v3.3.0) being installed was only the manager step, not
+evidence that the driver loaded.
+
+The durable checkpoint copy, RMG history record, and failure screenshot are
+local under
+`build/full-route-dynamic-role-placement-20261130/`; they are not committed.
+
+#### Negative helper-target verification fix (2026-11-30)
+
+`readiness_mmap_lock_thread()` now marks a helper verified only when its
+selected CPU is nonnegative and matches the exact pinned CPU. A missing helper
+role therefore publishes `ENODEV` to the parent route, which stops before the
+COW operation instead of treating `-1 == -1` as success.
+
+The corrected candidate compiled with NDK r27c for Android API 30 as an
+ARM64 shared object:
+`build/full-route-dynamic-role-placement-failclosed-20261130/cve-2026-43499-app.so`
+(164,896 bytes; SHA-256
+`85246220C41C6F5BACAC6832B959D5C710945E512DEFBC2ADF1E391A164EA75E`). It
+uses the same full-route and durable-checkpoint flags. Compilation succeeded
+with the same non-fatal unused-static-function warnings. This corrected
+candidate was run on the phone; the result is recorded below.
+
+#### Fail-closed full-route runtime attempt (2026-11-30)
+
+RMG history `31cb6ee1-69fc-4130-80d5-55f755b4e7e7` ran from 01:26:58 to
+01:36:47 local time on the same SM-G990B / Android 16 / kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`. It explicitly selected local payload
+`rmg-full-route-dynamic-role-placement-failclosed-20261130.so`; its imported
+app-private file, device-side copy, and local build all had SHA-256
+`85246220C41C6F5BACAC6832B959D5C710945E512DEFBC2ADF1E391A164EA75E`.
+RMG's source metadata still reports repository commit
+`6014da48af04cca9dbc2ce1e10c86474ca59da53`; the fail-closed source edit was a
+local, uncommitted change when this binary was built and run.
+
+The single RMG exploit invocation contained four configured readiness route
+attempts. Initial role placement used allowed mask `0x6f` (helper CPU 5,
+consumer CPU 6). Post-reclaim placement refreshed to mask `0x3f` (helper CPU
+4, consumer CPU 5). On route attempt 2 the live helper mask changed to
+`0x6f`; the selector moved the helper from CPU 4 to CPU 6, and the exact pin
+passed. That attempt reported one consumer call and one success, so
+`route_signal=1` and the CFI stage was entered. Its first configfs write
+returned `-1` with `errno=22` (`EINVAL`) at CFI step 1; the later pipe,
+physical read/write, root, and KernelSU stages were not reached.
+
+Route attempts 1 and 3 had no successful consumer call and produced no route
+signal. On attempt 4, the live allowed mask was `0x5f`, excluding the selected
+consumer CPU 5. The selector returned no helper target; the corrected check
+logged `requested=-1`, `set=-1/19`, `verified=0` and stopped with `ENODEV`
+before the COW operation. This confirms the false-success condition from the
+first run now fails closed. RMG ended at “Running kernel exploit” with code
+255. The phone stayed booted on the same kernel; `sys.boot_completed` was 1,
+the shell UID remained 2000, and `/dev/ksu` and `/proc/ksu` were absent.
+
+The RMG history JSON, durable checkpoint log, and screenshots are local under
+`build/full-route-dynamic-role-placement-failclosed-20261130/` and are not
+committed. The next diagnostic target is the CFI `configfs_write_once()` call:
+explain why the route can produce a signal but the first write to
+`binwrite_target` returns `EINVAL`.
