@@ -8244,8 +8244,32 @@ first run now fails closed. RMG ended at “Running kernel exploit” with code
 255. The phone stayed booted on the same kernel; `sys.boot_completed` was 1,
 the shell UID remained 2000, and `/dev/ksu` and `/proc/ksu` were absent.
 
+The route signal on attempt 2 did not prove the PI/fops transition. Its canary
+snapshot reported `changed=0` and `mutated=0`; the peek covered only
+16,420,480 of 16,777,216 requested bytes (501/512 order-3 pages). The current
+route predicate can signal on monitor/overlay checks plus a successful
+`sched_setattr()` call without requiring a changed PI canary. The later
+`fops probe: open fd=7` only confirms that ashmem open succeeded. This matches
+the earlier readback-only run, where the supposed route signal was followed
+by an EOF reading `ashmem_misc.fops`. Treat the current CFI `EINVAL` as further
+evidence that the fresh descriptor still has stock ashmem fops, not as proof
+that the configfs write callback itself is broken.
+
+The downloaded Samsung source bundle is composed of a full base
+`SM-G990B_16_Opensource.zip` plus a small `G990BXXSLIZH2_kernel.tar.gz` update
+inside the firmware-specific package. The update archive contains no
+`kernel/sched/core.c`, so the scheduler logic is inherited from the base
+source. That base file has a no-change `sched_setattr()` branch that returns
+before the `trace_android_rvh_setscheduler()` call and the later PI adjustment
+path. The hook declaration and exported tracepoint are present, but the
+Samsung vendor callback implementation is not included in this source bundle;
+its behavior remains unverified.
+
 The RMG history JSON, durable checkpoint log, and screenshots are local under
 `build/full-route-dynamic-role-placement-failclosed-20261130/` and are not
-committed. The next diagnostic target is the CFI `configfs_write_once()` call:
-explain why the route can produce a signal but the first write to
-`binwrite_target` returns `EINVAL`.
+committed. Do not repeat the full CFI route unchanged. The next diagnostic
+should make the readiness path require a changed canary and a readback of the
+expected `ashmem_misc.fops` pointer, while remaining guarded before CFI writes,
+pipe physical-RW, and root. Any scheduler trigger used to reach that state
+needs separate review because the vendor hook implementation is unavailable
+in the source package.
