@@ -287,9 +287,12 @@
 #define PIPE_CPU_PARTIAL 6
 /* Stay under the per-user pipe-page budget while biasing capacity toward
  * post-release allocations: six slabs consume existing kmalloc-1k partials,
- * then 24 reclaim slabs search split/merged order-3 blocks. */
+ * then the default 24 reclaim slabs search split/merged order-3 blocks.
+ * Guarded diagnostics may override the reclaim cap at build time. */
 #define PIPE_DRAIN_SLABS 6
+#ifndef PIPE_RECLAIM_SLABS
 #define PIPE_RECLAIM_SLABS 24
+#endif
 #if defined(APP_PAYLOAD) && APP_PAYLOAD
 #define PIPE_MAX_ATTEMPTS 3
 #else
@@ -309,6 +312,7 @@
 #define FOPS_COMPAT_IOCTL_OFF 0x58
 #define FOPS_MMAP_OFF 0x60
 #define FOPS_OPEN_OFF 0x70
+#define FOPS_FLUSH_OFF 0x78
 #define FOPS_RELEASE_OFF 0x80
 #define FOPS_SPLICE_READ_OFF 0xc8
 #define FOPS_SHOW_FDINFO_OFF 0xe0

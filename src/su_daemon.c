@@ -458,6 +458,65 @@ static int verify_kernelsu_control(void) {
   return 0;
 }
 
+static int open_kernel_log_cursor(void) {
+  int fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    dprintf(STDERR_FILENO,
+            "late-load: kernel log open failed errno=%d (%s)\n",
+            errno, strerror(errno));
+    return -1;
+  }
+  if (lseek(fd, 0, SEEK_END) < 0) {
+    int saved_errno = errno;
+    close(fd);
+    dprintf(STDERR_FILENO,
+            "late-load: kernel log cursor failed errno=%d (%s)\n",
+            saved_errno, strerror(saved_errno));
+    return -1;
+  }
+  dprintf(STDERR_FILENO, "late-load: kernel log cursor armed\n");
+  return fd;
+}
+
+static void capture_kernel_su_log(int fd) {
+  if (fd < 0) {
+    return;
+  }
+
+  char line[4096];
+  int records = 0;
+  int matched = 0;
+  for (;;) {
+    ssize_t count = read(fd, line, sizeof(line) - 1);
+    if (count < 0) {
+      int saved_errno = errno;
+      if (saved_errno == EAGAIN || saved_errno == EWOULDBLOCK) {
+        break;
+      }
+      dprintf(STDERR_FILENO,
+              "late-load: kernel log read failed errno=%d (%s)\n",
+              saved_errno, strerror(saved_errno));
+      break;
+    }
+    if (count == 0) {
+      break;
+    }
+
+    ++records;
+    line[count] = '\0';
+    if (strstr(line, "KernelSU") || strstr(line, "kernelsu") ||
+        strstr(line, "legacy /dev/ksu") || strstr(line, "/proc/ksu")) {
+      dprintf(STDERR_FILENO, "[kernel-log] %.*s%s", (int)count, line,
+              line[count - 1] == '\n' ? "" : "\n");
+      ++matched;
+    }
+  }
+  dprintf(STDERR_FILENO,
+          "late-load: kernel log capture records=%d matched=%d\n",
+          records, matched);
+  close(fd);
+}
+
 static int run_kernelsu_late_load(struct su_request *request, int conn) {
   pid_t pid = fork();
   if (pid < 0) {
@@ -484,9 +543,12 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
       _exit(11);
     }
 
+    int kmsg_fd = open_kernel_log_cursor();
+
     pid_t loader = fork();
     if (loader < 0) {
       dprintf(STDERR_FILENO, "late-load: fork: %s\n", strerror(errno));
+      capture_kernel_su_log(kmsg_fd);
       _exit(12);
     }
     if (loader == 0) {
@@ -500,6 +562,7 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
     }
 
     int loader_status = wait_status(loader);
+    capture_kernel_su_log(kmsg_fd);
     if (loader_status != 0) {
       _exit(loader_status);
     }
