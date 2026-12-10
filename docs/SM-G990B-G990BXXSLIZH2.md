@@ -13799,14 +13799,33 @@ setter/readback does not establish that `rt_mutex_adjust_pi()` traversed that
 pointer; the run did not directly read the target's `pi_blocked_on` or stale
 waiter contents. The unchanged canary means it did not observe the expected
 fake-waiter mutation. V45 also recorded nice `0 -> 1` while `/proc` effective
-priority stayed `20 -> 20`. A source-based hypothesis is that the owner
-still blocked on `f_pi_chain` donates priority 120 to the waiter, so the
-effective priority stays equal to the stale proxy waiter's priority and
-`rt_mutex_waiter_equal()` returns early. The owner's effective priority and
-the stale waiter's `prio` field were not directly recorded. The next focused
-diagnostic is to record the owner's effective priority and set its nice to 1
-before it blocks on `f_pi_chain`, keeping the waiter's nice `+1` trigger, CPU
-gate, and step-42 stop. See
+priority stayed `20 -> 20`. This suggested that the owner, still blocked on
+`f_pi_chain`, donated priority to the waiter, keeping its effective priority
+equal to the stale proxy waiter's priority and potentially causing
+`rt_mutex_waiter_equal()` to return early. V49 tested the owner-priority
+part of this hypothesis: the owner reached priority 21 after nice 1, and the
+waiter's effective priority then changed to 21. Neither run directly read
+the stale waiter's `prio` field or the target's `pi_blocked_on` pointer. See
 the [V45 run analysis](SM-G990B-G990BXXSLIZH2-V45-20261210.md),
-[V38–V45 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md), and
+[V49 run analysis](SM-G990B-G990BXXSLIZH2-V49-20261210.md),
+[V38–V49 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md), and
 [CVE source review](SM-G990B-G990BXXSLIZH2-crash-investigation.md#2026-11-24-source-review-of-readiness-stall).
+
+### V49 owner nice priority diagnostic (2026-12-10)
+
+One guarded V49 PI/uclamp attempt set the PI-lock owner to nice 1 before it
+blocked. The setter/readback succeeded; the owner's `/proc` priority changed
+from 20 to 21, and its later sleeping snapshot remained at 21. The pre-CMP
+CPU gate passed with waiter/helper CPUs 5/4. `CMP_REQUEUE_PI` still returned
+`EDEADLK`, and the waiter remained on `f_wait`.
+
+During the readiness trigger, the waiter's nice changed from 0 to 1 and its
+effective `/proc` priority changed from 20 to 21. V45, with the owner at nice
+0, recorded 20 to 20 for the same waiter change. This supports the owner PI
+donation hypothesis, but does not directly prove the stale `pi_blocked_on`
+pointer or proxy waiter's `prio` caused the missing canary mutation. V49's
+complete canary scan found no changes; fops readback matched. It stopped at
+step 42 before CFI, physical read/write, or root continuation. KernelSU did
+not load and the phone remained on the same boot ID without `/dev/ksu`.
+See the [V49 run analysis](SM-G990B-G990BXXSLIZH2-V49-20261210.md) and
+[V38–V49 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).

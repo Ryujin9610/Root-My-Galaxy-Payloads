@@ -361,6 +361,9 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE
 #define RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE 0
 #endif
+#ifndef RMG_DIAG_PI_OWNER_NICE1
+#define RMG_DIAG_PI_OWNER_NICE1 0
+#endif
 #if defined(RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE) && \
     RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE && \
     (!defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
@@ -696,6 +699,32 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_PI_PRE_CMP_MASK_GATE
 #define RMG_DIAG_PI_PRE_CMP_MASK_GATE 0
 #endif
+#if RMG_DIAG_PI_OWNER_NICE1 && \
+    (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+     !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_NICE_STEP) || \
+     !RMG_DIAG_UCLAMP_NICE_STEP || \
+     !RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE || \
+     !defined(RMG_DIAG_FOPS_READBACK_ONLY) || \
+     !RMG_DIAG_FOPS_READBACK_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
+     !defined(RMG_DIAG_CFI_ONLY) || RMG_DIAG_CFI_ONLY || \
+     !defined(RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) || \
+     RMG_DIAG_CFI_PHYSRW_PROOF_ONLY || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI) || RMG_DIAG_PIPE_AFTER_CFI || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI_CONTINUE) || \
+     RMG_DIAG_PIPE_AFTER_CFI_CONTINUE || \
+     !defined(RMG_DIAG_PIPE_PHYSRW_ONLY) || \
+     RMG_DIAG_PIPE_PHYSRW_ONLY || \
+     !defined(RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL) || \
+     RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL)
+#error "PI owner nice diagnostic requires a single guarded PI/uclamp attempt with durable pre-CMP gating and all CFI/physical-RW/root continuations disabled"
+#endif
 #ifndef RMG_DIAG_COW_CORE_CTL_REQUIRE_MASKS
 #define RMG_DIAG_COW_CORE_CTL_REQUIRE_MASKS 0
 #endif
@@ -761,7 +790,8 @@ extern int rmg_diag_pi_selected_passive_helper_cpu;
       defined(RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU) && \
       RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU >= 0) || \
      !defined(RMG_DIAG_PASSIVE_COW_HELPER_CORE) || \
-     RMG_DIAG_PASSIVE_COW_HELPER_CORE != 6 || \
+     (RMG_DIAG_PASSIVE_COW_HELPER_CORE != 4 && \
+      RMG_DIAG_PASSIVE_COW_HELPER_CORE != 6) || \
      (RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER \
           ? !RMG_DIAG_COW_CORE_CTL_REQUIRE_ROLES \
           : !RMG_DIAG_COW_CORE_CTL_REQUIRE_MASKS) || \
@@ -1322,6 +1352,9 @@ long sched_setattr_tid(int tid, int nice_value);
 long sched_setattr_tid_nochange(int tid);
 long sched_setattr_tid_uclamp_nochange(
     int tid, struct sched_uclamp_call_trace *trace);
+#if RMG_DIAG_PI_OWNER_NICE1
+void rmg_diag_pi_owner_scheduler_snapshot(const char *phase, int tid);
+#endif
 int try_cache_ashmem_path(const char *path);
 int same_rdev_path(const char *path, dev_t rdev);
 void init_ashmem_path(void);

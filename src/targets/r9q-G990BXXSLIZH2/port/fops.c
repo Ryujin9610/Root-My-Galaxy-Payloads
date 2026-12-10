@@ -2085,7 +2085,7 @@ static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
   }
 
   static const int helper_candidates[] = {
-      RMG_DIAG_PASSIVE_COW_HELPER_CORE, 5, 4};
+      RMG_DIAG_PASSIVE_COW_HELPER_CORE, 6, 5, 4};
   for (size_t i = 0;
        i < sizeof(helper_candidates) / sizeof(helper_candidates[0]); i++) {
     int candidate = helper_candidates[i];
@@ -3107,6 +3107,63 @@ static char readiness_task_state_cpu(int fd, int *last_cpu, int *priority) {
   }
   return state;
 }
+
+#if RMG_DIAG_PI_OWNER_NICE1
+void rmg_diag_pi_owner_scheduler_snapshot(const char *phase, int tid) {
+  if (!phase)
+    phase = "unknown";
+
+  errno = 0;
+  int policy = sched_getscheduler(tid);
+  int policy_errno = policy < 0 ? errno : 0;
+
+  struct sched_param param;
+  memset(&param, 0, sizeof(param));
+  errno = 0;
+  int param_ret = sched_getparam(tid, &param);
+  int param_errno = param_ret == 0 ? 0 : errno;
+
+  errno = 0;
+  int nice_value = getpriority(PRIO_PROCESS, tid);
+  int nice_errno = errno;
+
+  int proc_priority = -1;
+  int last_cpu = -1;
+  char proc_state = 0;
+  char path[64];
+  int path_len = snprintf(path, sizeof(path), "/proc/self/task/%d/stat", tid);
+  int stat_errno = 0;
+  if (path_len < 0 || (size_t)path_len >= sizeof(path)) {
+    stat_errno = ENAMETOOLONG;
+  } else {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      stat_errno = errno ? errno : EIO;
+    } else {
+      proc_state = readiness_task_state_cpu(fd, &last_cpu, &proc_priority);
+      if (!proc_state)
+        stat_errno = EPROTO;
+      close(fd);
+    }
+  }
+
+  char detail[256];
+  snprintf(detail, sizeof(detail),
+           "phase=%s,tid=%d,policy=%d,policy_errno=%d,rtprio=%d,"
+           "param_errno=%d,nice=%d,nice_errno=%d,state=%c,"
+           "proc_prio=%d,last_cpu=%d,stat_errno=%d",
+           phase, tid, policy, policy_errno, param.sched_priority,
+           param_errno, nice_value, nice_errno,
+           proc_state ? proc_state : '?', proc_priority, last_cpu,
+           stat_errno);
+  pr_info("RMG_PI_OWNER_SCHED %s\n", detail);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint_text("pi-owner-sched", (unsigned long long)tid,
+                           (unsigned long long)(unsigned int)proc_priority,
+                           detail);
+#endif
+}
+#endif
 
 static char readiness_task_state(int fd) {
   return readiness_task_state_cpu(fd, NULL, NULL);

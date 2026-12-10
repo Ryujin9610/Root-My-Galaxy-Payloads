@@ -95,6 +95,9 @@ atomic_int waiter_waiting;
 atomic_int sanitize_ready;
 atomic_int owner_started;
 atomic_int owner_chain_done;
+#if RMG_DIAG_PI_OWNER_NICE1
+static atomic_int rmg_diag_pi_owner_nice_ready;
+#endif
 #if RMG_DIAG_PI_ABORT_ON_EDEADLK
 atomic_int route_pi_cycle_abort;
 #endif
@@ -316,7 +319,7 @@ int rmg_diag_select_exact_waiter_cpu(const char *role) {
           (dynamic_available_mask & (1ULL << candidate)) != 0;
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
       static const int helper_candidates[] = {
-          RMG_DIAG_PASSIVE_COW_HELPER_CORE, 5, 4};
+          RMG_DIAG_PASSIVE_COW_HELPER_CORE, 6, 5, 4};
       int helper_cpu = -1;
       if (candidate_available) {
         for (size_t helper_i = 0;
@@ -1624,6 +1627,38 @@ void *owner_thread(void *arg __attribute__((unused))) {
     usleep(1000);
   }
 
+#if RMG_DIAG_PI_OWNER_NICE1
+  errno = 0;
+  rmg_diag_pi_owner_scheduler_snapshot("before-nice1", tid);
+  errno = 0;
+  int owner_nice_set_ret = setpriority(PRIO_PROCESS, tid, 1);
+  int owner_nice_set_errno = owner_nice_set_ret == 0 ? 0 : errno;
+  errno = 0;
+  int owner_nice_readback = getpriority(PRIO_PROCESS, tid);
+  int owner_nice_readback_errno = errno;
+  rmg_diag_pi_owner_scheduler_snapshot("after-nice1", tid);
+  int owner_nice_ok = owner_nice_set_ret == 0 &&
+                      owner_nice_set_errno == 0 &&
+                      owner_nice_readback_errno == 0 &&
+                      owner_nice_readback == 1;
+  pr_info("RMG_PI_OWNER_NICE1 tid=%d set_ret=%d set_errno=%d "
+          "readback=%d readback_errno=%d pass=%d\n",
+          tid, owner_nice_set_ret, owner_nice_set_errno,
+          owner_nice_readback, owner_nice_readback_errno, owner_nice_ok);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  char owner_nice_detail[160];
+  snprintf(owner_nice_detail, sizeof(owner_nice_detail),
+           "set_ret=%d,set_errno=%d,readback=%d,readback_errno=%d,pass=%d",
+           owner_nice_set_ret, owner_nice_set_errno,
+           owner_nice_readback, owner_nice_readback_errno, owner_nice_ok);
+  rmg_diag_checkpoint_text("pi-owner-nice1", tid,
+                           (unsigned long long)owner_nice_readback,
+                           owner_nice_detail);
+#endif
+  atomic_store_explicit(&rmg_diag_pi_owner_nice_ready, owner_nice_ok,
+                        memory_order_release);
+#endif
+
   atomic_store(&owner_started, 1);
 #if RMG_DIAG_PI_FUTEX_CALL_TRACE
   int owner_tid = (int)syscall(SYS_gettid);
@@ -1877,6 +1912,9 @@ void reset_main_route_state(void) {
   atomic_store(&sanitize_ready, 0);
   atomic_store(&owner_started, 0);
   atomic_store(&owner_chain_done, 0);
+#if RMG_DIAG_PI_OWNER_NICE1
+  atomic_store(&rmg_diag_pi_owner_nice_ready, 0);
+#endif
 #if RMG_DIAG_PI_ABORT_ON_EDEADLK
   atomic_store(&route_pi_cycle_abort, 0);
 #endif
@@ -2210,12 +2248,17 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
   int current_cpu = sched_getcpu();
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
-  int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2) &&
+  /* The selector may fall back to CORE when CORE-1 and CORE-2 are isolated.
+   * The live core_ctl availability check below still has to admit both roles. */
+  int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2 ||
+                    waiter_cpu == CORE) &&
                    helper_cpu >= 4 && helper_cpu <= 6 &&
                    waiter_cpu != helper_cpu &&
                    helper_cpu != RMG_DIAG_COW_OBSERVER_CPU;
 #else
-  int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2) &&
+  /* Dynamic waiter placement has the same CORE fallback in fixed-helper mode. */
+  int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2 ||
+                    waiter_cpu == CORE) &&
                    helper_cpu == RMG_DIAG_PASSIVE_COW_HELPER_CORE &&
                    waiter_cpu != helper_cpu;
 #endif
@@ -2756,6 +2799,24 @@ void run_main_route_threads(void) {
     pr_warning("pre-CMP mask gate rejected current state; "
                "CMP_REQUEUE_PI and readiness route are skipped\n");
     rmg_diag_pi_abort_waiter_before_cmp();
+  }
+#endif
+
+#if RMG_DIAG_PI_OWNER_NICE1
+  if (pre_cmp_gate_pass &&
+      !atomic_load_explicit(&rmg_diag_pi_owner_nice_ready,
+                            memory_order_acquire)) {
+    pr_warning("owner nice1/readback gate failed; stopping before "
+               "CMP_REQUEUE_PI\n");
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("pi-owner-nice1-gate-stop",
+                        atomic_load(&pi_owner_tid), 0);
+#endif
+    rmg_diag_pi_abort_waiter_before_cmp();
+    pre_cmp_gate_pass = 0;
+  } else if (pre_cmp_gate_pass) {
+    rmg_diag_pi_owner_scheduler_snapshot(
+        "pre-cmp-after-owner-block", atomic_load(&pi_owner_tid));
   }
 #endif
 
