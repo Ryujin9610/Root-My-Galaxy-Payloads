@@ -13750,3 +13750,22 @@ RMG Next showed generic code 255 after the payload's fail-closed status-1
 abort; this was not a crash. The boot ID was unchanged, shell UID remained
 2000, and KernelSU nodes were absent. CFI, physical read/write, and root
 continuation remained disabled. See the [V43 build and run analysis](SM-G990B-G990BXXSLIZH2-V43-20261210.md) and [detailed V38–V43 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+
+### V44 per-TID affinity and trigger-only run (2026-12-10)
+
+One V44 run added a read-only per-TID affinity query at the pre-CMP gate.
+Waiter TID 2984 reported mask `0x20` (CPU 5); CPU 5 was available, so the
+fail-closed gate passed with waiter 5/helper 4/observer 0. `CMP_REQUEUE_PI`
+returned `EDEADLK`, after which SIGUSR1 entered the readiness route. The
+waiter scheduler `sched_setattr` returned success for the requested nice and
+uclamp flags, but no post-call `sched_getattr` recorded the resulting
+attributes. The complete 16 MiB canary scan found no changed chunks, and
+the ashmem fops pointer plus all five fops slots matched their expected
+values. The payload stopped at the step-42 safety guard before CFI, physical
+read/write, or root continuation; KernelSU was not loaded. RMG's code 255
+was the intentional trigger-only failure status. The phone remained on the
+same boot ID, with shell UID 2000, SELinux Enforcing, and no KernelSU nodes.
+
+The next diagnostic is an immediate read-only `sched_getattr` after the
+setter, logging policy, nice, flags, and uclamp minimum/maximum. Retain the
+existing affinity gate and safety stop. See the [V44 run analysis](SM-G990B-G990BXXSLIZH2-V44-20261210.md) and [V38–V44 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
