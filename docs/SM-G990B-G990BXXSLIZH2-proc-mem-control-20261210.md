@@ -6,7 +6,7 @@ Run date: 2026-12-10. Device: Samsung Galaxy S21 FE `SM-G990B` (`r9q`), Android 
 
 This test checked whether the unprivileged `/proc/slabinfo` view registers `mm_struct` slab expansion while ordinary proc-mem file descriptors remain open after their child processes exit. It used a standalone ADB-shell executable, not an RMG payload. It did not use the vulnerability, RMG Next, Shizuku, root, KernelSU, or any kernel-writing operation.
 
-The helper source is [`support/diagnostics/mm_proc_control.c`](../support/diagnostics/mm_proc_control.c). It has bounded modes: `hold` accepts at most 32 child processes and 120 seconds; `burst` accepts at most 256 child processes and 120 seconds. This run used 16 held descriptors for 120 seconds and 128 burst children for 20 seconds. Every child had a parent-death signal and an alarm watchdog.
+The helper source is [`support/diagnostics/mm_proc_control.c`](../support/diagnostics/mm_proc_control.c). Its bounded modes are `hold` and `close` (up to 32 child processes and 120 seconds) and `burst` (up to 256 child processes and 120 seconds). This initial run used 16 held descriptors for 120 seconds and 128 burst children for 20 seconds. Every child had a parent-death signal and an alarm watchdog. The later immediate-close comparison is documented in the [paired follow-up](SM-G990B-G990BXXSLIZH2-proc-mem-paired-control-20261210.md).
 
 ## Procedure
 

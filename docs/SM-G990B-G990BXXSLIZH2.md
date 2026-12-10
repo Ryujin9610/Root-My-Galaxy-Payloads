@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; standalone proc-mem control)
+## Latest diagnostic update (2026-12-10; paired proc-mem control attempt)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -20,11 +20,13 @@ V35 added a durable `/proc/slabinfo` checkpoint after each accepted retained des
 
 A standalone ADB-shell control then opened 16 ordinary `/proc/<pid>/mem` descriptors, released and reaped all 16 children, and held the descriptors for 120 seconds. While held, a separate ADB-shell sampler read `mm_struct` at 442 objects / 13 slabs. A second, independent cohort of 128 live child processes caused the sampler to observe 544 objects / 16 slabs (three new slabs) at uptime 12970.71. All burst children exited cleanly; the retained descriptors then closed, but slabinfo stayed at 544 / 16 through the remainder of 115 samples spanning about 130 seconds. This confirms the global counters register slab expansion under allocation pressure, while still not identifying which individual objects are pinned or promptly reflecting freed objects. The phone stayed on the same boot, `low_power=0`, SELinux Enforcing, and shell UID 2000; no RMG payload or root stage ran. See the [standalone proc-mem control report](SM-G990B-G990BXXSLIZH2-proc-mem-control-20261210.md).
 
+A paired follow-up added an immediate-close condition on a second clean boot. It closed all 16 proc-mem FDs before child exit, then used the same 128-process burst and a 120-second observation window. The immediate-close baseline was 476 / 14 slabs and rose to 544 / 16 (+68 objects, two slabs); the retained-FD baseline was 408 / 12 and rose to 510 / 15 (+102 objects, three slabs). Both counts stayed elevated after all children and FDs were gone. Because the settled baselines differed by 68 objects / two slabs, the one-slab difference in growth cannot be attributed to FD lifetime. A third boot stayed at 442 / 13 and did not match the retained baseline, so no further unpaired run was made. See the [paired control report](SM-G990B-G990BXXSLIZH2-proc-mem-paired-control-20261210.md).
+
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The standalone control is the latest
-device diagnostic; V35 remains the latest RMG payload collector evidence.
-Neither validates the full exploit or KernelSU route.
+records from separate payload builds. The paired standalone control is the
+latest device diagnostic; V35 remains the latest RMG payload collector
+evidence. Neither validates the full exploit or KernelSU route.
 
 | Field | Value |
 | --- | --- |

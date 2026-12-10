@@ -228,6 +228,54 @@ static int run_hold(size_t requested, unsigned hold_seconds) {
              : 3;
 }
 
+static int run_immediate_close(size_t requested, unsigned watch_seconds) {
+  struct cohort cohort;
+  int mem_fds[MAX_HOLD_FDS];
+  size_t opened = 0;
+  size_t open_failures = 0;
+  size_t closed = 0;
+  size_t reaped = 0;
+  for (size_t i = 0; i < MAX_HOLD_FDS; i++)
+    mem_fds[i] = -1;
+
+  if (start_cohort(requested, MAX_SECONDS + 30, &cohort) < 0 &&
+      cohort.count == 0)
+    return 2;
+
+  for (size_t i = 0; i < cohort.count; i++) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%ld/mem", (long)cohort.pids[i]);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      fprintf(stderr, "open %s failed: %s\n", path, strerror(errno));
+      open_failures++;
+      continue;
+    }
+    mem_fds[opened++] = fd;
+  }
+
+  for (size_t i = 0; i < opened; i++) {
+    if (close(mem_fds[i]) == 0)
+      closed++;
+    mem_fds[i] = -1;
+  }
+  reaped = release_and_reap(&cohort);
+
+  printf("CLOSE_READY uid=%ld children=%zu descriptors_opened=%zu open_failures=%zu descriptors_closed=%zu reaped=%zu watch_s=%u\n",
+         (long)getuid(), cohort.count, opened, open_failures, closed, reaped,
+         watch_seconds);
+  fflush(stdout);
+
+  int sleep_result = sleep_bounded(watch_seconds);
+  printf("CLOSE_DONE descriptors_opened=%zu descriptors_closed=%zu reaped=%zu interrupted=%d\n",
+         opened, closed, reaped, sleep_result < 0);
+  fflush(stdout);
+  return opened == requested && open_failures == 0 && closed == opened &&
+                 reaped == cohort.count
+             ? 0
+             : 3;
+}
+
 static int run_burst(size_t requested, unsigned hold_seconds) {
   struct cohort cohort;
   if (start_cohort(requested, MAX_SECONDS + 30, &cohort) < 0 &&
@@ -266,7 +314,7 @@ int main(int argc, char **argv) {
   if (argc != 4 || parse_unsigned(argv[2], &count) < 0 ||
       parse_unsigned(argv[3], &seconds) < 0) {
     fprintf(stderr,
-            "usage: %s hold <1..%d> <1..%d> | burst <1..%d> <1..%d>\n",
+            "usage: %s hold|close <1..%d> <1..%d> | burst <1..%d> <1..%d>\n",
             argv[0], MAX_HOLD_FDS, MAX_SECONDS, MAX_CHILDREN, MAX_SECONDS);
     return 1;
   }
@@ -275,6 +323,8 @@ int main(int argc, char **argv) {
 
   if (strcmp(argv[1], "hold") == 0 && count > 0 && count <= MAX_HOLD_FDS)
     return run_hold((size_t)count, (unsigned)seconds);
+  if (strcmp(argv[1], "close") == 0 && count > 0 && count <= MAX_HOLD_FDS)
+    return run_immediate_close((size_t)count, (unsigned)seconds);
   if (strcmp(argv[1], "burst") == 0 && count > 0 && count <= MAX_CHILDREN)
     return run_burst((size_t)count, (unsigned)seconds);
 
