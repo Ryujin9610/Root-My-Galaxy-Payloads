@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
-## Latest status (2026-12-10; V31 run on 2026-12-10)
+## Latest status (2026-12-10; V32 run on 2026-12-10)
 
 V28 run 1 reached the CFI/configfs write and read, then missed the pipe-cache gate; it did not reach the read-only pipe proof or root. A delayed `kernel_panic,fatal_exception` reboot followed on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before V28. The later truncated trace ends in `try_module_get()` via `misc_open()`; V28's failure cleanup could explain it, but causation is unproven.
 
@@ -14,7 +14,9 @@ Source review of the target delta shows `proc_mem_open()` uses `mmgrab()` and `m
 
 V31 completed 69 collector passes and reaped 69 children with no timeout. It recorded 66 occupied slots across four groups, including a complete 34-object selected group. All 34 selected descriptors closed successfully and the payload FD count returned to 3. Per-close snapshots showed 442 active `mm_struct` objects / 13 slabs after every close; the count remained 442 in all six samples of a five-minute watch. This is a third +34-object association across V29–V31, not proof that the collector caused it. The phone stayed on the same boot with the expected fingerprint and kernel, shell UID 2000, SELinux Enforcing, and no KernelSU nodes. CFI, physical read/write, root continuation, and KernelSU loading remained disabled.
 
-The next useful distinction is whether the retained-FD phase is required for the +34 change. A matched control can repeat the child collision scan and `/proc/<pid>/mem` opens but close each descriptor immediately; keep later exploit stages disabled. See the [V28 run report](SM-G990B-G990BXXSLIZH2-V28-20261209.md), [V29 collector report](SM-G990B-G990BXXSLIZH2-V29-20261209.md), [V30 resource-count report](SM-G990B-G990BXXSLIZH2-V30-20261209.md), and [V31 per-close report](SM-G990B-G990BXXSLIZH2-V31-20261210.md).
+The next useful distinction was whether the retained-FD phase is required for the +34 change. V32 ran the immediate-close control; its result and the remaining hint-pattern caveat follow. See the [V28 run report](SM-G990B-G990BXXSLIZH2-V28-20261209.md), [V29 collector report](SM-G990B-G990BXXSLIZH2-V29-20261209.md), [V30 resource-count report](SM-G990B-G990BXXSLIZH2-V30-20261209.md), and [V31 per-close report](SM-G990B-G990BXXSLIZH2-V31-20261210.md).
+
+V32 executed that control on the same boot. It completed 69 attempts, reaped 69 children, and closed all 69 returned proc-mem descriptors successfully. The `mm_struct` count remained 442 / 13 slabs before the run, after every close, and in all six samples of a five-minute watch. V31's +34 change was not reproduced. This supports a role for holding descriptors across attempts, but V32 used an unhinted full scan on each attempt rather than V31's page-hint/slot progression. The next tighter control should preserve that progression and close each candidate immediately. KernelSU remained unloaded; no CFI, physical read/write, or root continuation ran. See the [V32 immediate-close control report](SM-G990B-G990BXXSLIZH2-V32-20261210.md).
 
 This note records two runs of the locally instrumented RMG payload on the
 Galaxy S21 FE 5G (`r9q`, `SM-G990B`). It supplements

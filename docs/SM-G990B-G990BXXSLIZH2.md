@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V31 run on 2026-12-10)
+## Latest diagnostic update (2026-12-10; V32 run on 2026-12-10)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -12,9 +12,11 @@ V30 added process and `/proc/self/fd` counters at the start, after scanning, and
 
 V31 added per-descriptor close tracing to the same collector-only route. It completed 69 passes with 69 reaped children, closed all 34 selected descriptors successfully, and returned the payload FD count to 3. The global `mm_struct` count rose from 408 / 12 slabs before collection to 442 / 13 slabs afterward. It remained at 442 after every close and throughout all six samples of a five-minute watch. This is a third +34-object association across V29–V31, not proof of collector causality or object ownership. The same boot remained healthy on the expected firmware and kernel, shell UID 2000, SELinux Enforcing, without `/dev/ksu`, `/dev/ksud`, or `/proc/ksu`. No CFI, physical read/write, root continuation, or KernelSU load was attempted. See the [V28 report](SM-G990B-G990BXXSLIZH2-V28-20261209.md), [V29 collector report](SM-G990B-G990BXXSLIZH2-V29-20261209.md), [V30 resource-count report](SM-G990B-G990BXXSLIZH2-V30-20261209.md), and [V31 per-close report](SM-G990B-G990BXXSLIZH2-V31-20261210.md).
 
+V32 ran a same-boot immediate-close control: 69 children were reaped, all 69 returned proc-mem descriptors closed successfully, and the `mm_struct` count stayed at 442 / 13 slabs before, during, and after the run. All six samples of a five-minute watch were unchanged. This supports a role for retaining descriptors across attempts in V31's +34 change, but V32 used `hint=0` on every scan rather than V31's page-hint/slot progression. A tighter control should preserve that scan progression while closing each candidate immediately. See the [V32 immediate-close control report](SM-G990B-G990BXXSLIZH2-V32-20261210.md).
+
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The V31 collector run is the latest
+records from separate payload builds. The V32 collector run is the latest
 diagnostic evidence; it does not validate the full exploit or KernelSU route.
 
 | Field | Value |
