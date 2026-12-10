@@ -2,11 +2,11 @@
 
 ## Scope and result
 
-This read-only follow-up checked why `/dev/ksu` is absent and what evidence a
-future KernelSU load needs to capture. No exploit, module load, root command,
-reboot, or partition write was performed for this audit.
+The read-only audit below was performed earlier on 2026-12-10, before the V36
+run. It checked the clean-boot state and what evidence a future KernelSU load
+needed to capture. V36's later runtime evidence is recorded in its own section.
 
-The phone is currently on the expected build:
+At that earlier read-only check, the phone was on the expected build:
 
 ```text
 Fingerprint: samsung/r9qxeea/r9q:16/BP2A.250605.031.A3/G990BXXSLIZH2:user/release-keys
@@ -17,11 +17,11 @@ SELinux:     Enforcing
 RMG package: dev.rushiranpise.rmgnext (only matching RMG package found)
 ```
 
-The shell cannot find `/dev/ksu`, `/dev/ksud`, or `/proc/ksu`, and a search of
+At that check, the shell could not find `/dev/ksu`, `/dev/ksud`, or `/proc/ksu`, and a search of
 `/proc/modules` finds no `kernelsu` module. This is the expected state after a
-clean boot. The latest V35 RMG Next run intentionally stopped after its
-collector diagnostic and left root continuation and KernelSU loading off, so
-the node's absence does not diagnose the module.
+clean boot. V35 was the latest RMG Next run at the time and intentionally
+stopped after its collector diagnostic with root continuation and KernelSU
+loading off, so that earlier node absence did not diagnose the module.
 
 At the audit, RMG Next was version `0.13+local.af081c2` and Shizuku was
 running. The selected online source was the user's
@@ -86,19 +86,56 @@ not a working `/dev/ksu` or `su` control path. No retained run verifies
 hookless `su -c id` on this device. The repository summary wording needs to be
 corrected; see the [detailed run history](SM-G990B-G990BXXSLIZH2-crash-investigation.md#follow-up-exact-g990b-service-and-runtime-root-2026-12-04).
 
+## V36 runtime registration result
+
+The 2026-12-10 V36 one-attempt run captured fresh `/dev/kmsg` records around
+the exact primary `ksud` load. The exploit reached its temporary-root helper;
+the helper process was UID 0, the module appeared in `/proc/modules`, and
+KernelSU's diagnostic stages reached `14 name=complete stop=0`. KernelSU also
+identified the installed manager, `me.weishu.kernelsu` (UID 10152).
+
+The log now identifies the failure precisely:
+
+```text
+KernelSU: legacy /dev/ksu registration failed: -17
+```
+
+This message is emitted inside the `CONFIG_KSU_LEGACY_SELINUX` branch after
+`misc_register(&legacy_ksu_device)` returns an error. It confirms the legacy
+registration code was compiled and called. In the supplied Samsung 5.4 source
+snapshot, `misc_register()` allocates a dynamic minor, calls
+`device_create_with_groups()`, and returns its error; `-17` (`EEXIST`) therefore
+points to a duplicate `misc/ksu` class-device name at the time of registration.
+That source reading is an inference from the supplied source snapshot, not a
+byte-for-byte comparison with the running kernel.
+
+After the run, `/proc/misc`, `/sys/class/misc`, and `/dev` had no `ksu` entry,
+while `/proc/modules` still listed the live KernelSU module. The control probe
+reported reboot-handoff `EINVAL` and `/dev/ksu` open `ENOENT`. The conflicting
+object was not present in the later snapshot, so its owner and lifetime remain
+unknown. RMG correctly failed control verification and did not treat the module
+list alone as working KernelSU.
+
+The next runtime check should use one clean-boot attempt with a bounded,
+read-only watcher in the temporary helper that samples `/sys/class/misc/ksu`,
+`/proc/misc`, and `/dev/ksu` immediately before, during, and after `ksud`.
+Record timestamps and the sysfs `dev` and `uevent` values if an entry appears.
+The module is already resident on the current boot, so repeating the loader now
+would not repeat its init-time registration call. The complete result and
+artifact hashes are in the [V36 report](SM-G990B-G990BXXSLIZH2-V36-20261210.md).
+
 A separate `/proc/ksu` fallback candidate is documented in the crash
 investigation. Its purpose is narrow: try `/proc/ksu` if `misc_register()`
 fails. It cannot help if the exploit never reaches KernelSU, the module fails
 earlier in initialization, or the wrong `ksud` is staged. It has not been
-loaded on the phone and should not replace the primary pair before the next
-run captures evidence from the original path.
+loaded on the phone. V36 captured the primary path's `EEXIST` failure; the
+fallback remains an untested option after investigating the registration
+collision.
 
-## Next diagnostic checkpoints
+## Earlier diagnostic checkpoints
 
-The next useful run must use a root-capable payload, reach the root-helper
-stage, invoke the exact primary `ksud` pair, and capture the kernel log around
-that invocation. The V35 collector currently imported in RMG Next cannot do
-this. Capture these results together:
+The original audit's proposed checkpoints were completed by V36. The results
+are summarized above; retain this list as the historical audit plan:
 
 1. RMG Next's payload/helper log, including the selected profile, exact
    `ksud` artifact, `late-load` exit status, and any control-probe result.
@@ -107,9 +144,7 @@ this. Capture these results together:
    available from the kernel log.
 4. The hookless `su -c id` result.
 
-If the module is absent, investigate the loader/relocation or an earlier
-module-init failure. If it is listed but the node is absent, inspect the
-registration log and the artifact/config before considering the fallback. If
-the node exists but the app cannot see it, inspect permissions and the live
-control probe. The current clean-boot absence alone does not distinguish these
-failure modes.
+V36 resolved the first two branches: the module is listed, its init reaches
+stage 14, and the registration log reports `-17` (`EEXIST`). The remaining
+question is which transient `misc/ksu` sysfs object causes that collision; see
+the watcher proposal above.

@@ -1,6 +1,23 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; paired proc-mem control attempt)
+## Latest diagnostic update (2026-12-10; V36 KernelSU registration)
+
+V36 was the first root-capable run to capture the KernelSU kernel log around
+the exact primary `ksud` invocation. The exploit reached its temporary-root
+helper (UID 0); KernelSU loaded and completed diagnostic stages 0–14, and
+recognized manager `me.weishu.kernelsu` (UID 10152). Registration of the
+legacy `/dev/ksu` control device failed with `-17` (`EEXIST`). The later
+post-run snapshot had no `ksu` entry in `/proc/misc`, `/sys/class/misc`, or
+`/dev`, while the module remained live. The `EEXIST` result points to a
+same-name `misc/ksu` sysfs-device collision at registration time, but the
+conflicting component and its lifetime are not yet known. The control probe
+then reported reboot-handoff `EINVAL` and `/dev/ksu` open `ENOENT`; RMG failed
+verification and did not treat module presence as working KernelSU. SELinux
+remained permissive and the temporary-root helper remained active on that boot.
+Settings were restored after capture. See the [V36 report](SM-G990B-G990BXXSLIZH2-V36-20261210.md)
+and [KernelSU control-path audit](SM-G990B-G990BXXSLIZH2-kernelsu-control-path-audit-20261210.md).
+
+## Prior diagnostic update (2026-12-10; paired proc-mem control attempt)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -28,9 +45,10 @@ This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Exploit and temporary-root results below are
 historical records from separate payload builds. Earlier summary text in this
 report overstated the KernelSU result; the retained logs do not verify a
-working `/dev/ksu` or `su` control path. The paired standalone control is the
-latest device diagnostic; V35 remains the latest RMG payload collector
-evidence. Neither validates the full current exploit and KernelSU route.
+working `/dev/ksu` or `su` control path. The paired standalone control is still
+the latest non-payload proc-mem diagnostic. V36 is the latest root-capable RMG
+run: it reached KernelSU initialization but failed at legacy control-device
+registration. V35 remains the latest collector-only run. See the [V36 report](SM-G990B-G990BXXSLIZH2-V36-20261210.md).
 
 | Field | Value |
 | --- | --- |
