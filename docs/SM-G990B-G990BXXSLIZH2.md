@@ -13740,8 +13740,11 @@ route-boundary core_ctl snapshot reported online=0xff, isolated=0,
 available=0xff, so the dynamic selector chose waiter CPU 5 and helper CPU
 6. By the pre-CMP gate, CPU 5 had become isolated: online=0xff,
 isolated=0x20, available=0xdf. The gate rejected the stale role and
-skipped CMP_REQUEUE_PI and the readiness route. No target waiter
-sched_setattr or PI mutation was attempted.
+skipped CMP_REQUEUE_PI and the readiness route. Its `allowed=0xdf` affinity
+was the route-parent thread's mask; the V43 log did not record the blocked
+waiter's per-TID mask. No target waiter sched_setattr or PI mutation was
+attempted. The next safe diagnostic is a read-only waiter TID affinity
+snapshot at the gate, retaining the fail-closed behavior.
 
 RMG Next showed generic code 255 after the payload's fail-closed status-1
 abort; this was not a crash. The boot ID was unchanged, shell UID remained
