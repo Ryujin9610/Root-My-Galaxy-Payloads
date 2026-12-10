@@ -13730,3 +13730,20 @@ The payload stopped at its readiness guard (step 33, before CFI/cache) with `rou
 ### V42 bounded COW-only send-trace run (2026-12-10)
 
 One RMG Next COW-only attempt completed all 256 full 65,536-byte sends (16 MiB) and scanned the complete 512/512 order-3 canary with no mutation. The target waiter again sampled in `D` with `wchan=do_page_fault` while the gate and pselect were active, and the mapping changed from file-backed to anonymous. Source review confirms `calls=0` and no mutation are expected: the COW-only monitor skips the scheduler trigger. `ret=124` is the positive pselect readiness count, while `EDEADLK` does not suppress the signal route. The run stopped at step 33 before CFI/cache; physical read/write, root continuation, and KernelSU loading were not reached. RMG's generic code 255 reflects the intentional status-42 diagnostic stop. The phone stayed on the same boot ID with shell UID 2000, SELinux Enforcing, and no KernelSU nodes. See the [V42 run details and source audit](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md#v42-bounded-cow-only-send-trace-and-first-diagnostic-2026-12-10); raw artifacts remain local under the ignored `build/cow-only-sendtrace-firstd-v42-20261210/run/` directory.
+
+
+### V43 dynamic-role gate stopped before CMP (2026-12-10)
+
+The one-trigger V43 build was imported into RMG Next with a matching
+app-private hash and run once through Shizuku on the exact profile. The
+route-boundary core_ctl snapshot reported online=0xff, isolated=0,
+available=0xff, so the dynamic selector chose waiter CPU 5 and helper CPU
+6. By the pre-CMP gate, CPU 5 had become isolated: online=0xff,
+isolated=0x20, available=0xdf. The gate rejected the stale role and
+skipped CMP_REQUEUE_PI and the readiness route. No target waiter
+sched_setattr or PI mutation was attempted.
+
+RMG Next showed generic code 255 after the payload's fail-closed status-1
+abort; this was not a crash. The boot ID was unchanged, shell UID remained
+2000, and KernelSU nodes were absent. CFI, physical read/write, and root
+continuation remained disabled. See the [V43 build and run analysis](SM-G990B-G990BXXSLIZH2-V43-20261210.md) and [detailed V38–V43 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
