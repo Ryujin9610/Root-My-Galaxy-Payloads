@@ -1,27 +1,14 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V40 result and V41 candidate)
+## Latest diagnostic update (2026-12-10; V41 one-shot result)
 
-V39 reached the cache-gate read after dynamic CPU placement, the readiness
-gate, and the 35-byte CFI write/readback all passed. Samsung's saved panic log
-identifies an 8-byte configfs read through the stale
-`data_addr(KMALLOC_CACHES)` alias hitting a `kernfs_iattrs_cache` SLUB object.
-V40 removes those stale-alias reads and was executed once through RMG Next's
-local-payload route; its attempt record confirms V40's SHA-256. It failed
-closed before the CFI and cache stages. The first readiness cycle sampled a
-D-state while pselect was active, but the trace encoded
-`runnable_after_gate=0`; the monitor rejected it before counting a qualified
-waitpoint. Cycle 2 returned `EBADF`, and a later allowed-CPU mask contracted
-to `0x3f`, excluding consumer CPU 6. The V40 cache-gate correction remains
-unvalidated because that code was not reached. A separate Home-page CVE test
-used the APK-bundled `libpoc64.so` and panicked in the futex PI chain-walk; it
-was not a V40 result.
-A bounded V41 COW-only WCHAN diagnostic is built locally but has not been
-copied to or run on the phone; the task instruction requires explicit approval
-before executing it. See the
-[V38–V41 report](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
-Physical read/write proof, root continuation, and KernelSU loading remain
-disabled.
+One V41 COW-only run through RMG Next captured the target waiter at poll 53 in Linux `D` state with `wchan=do_page_fault`, `gate=1`, `runnable_after_gate=1`, and pselect active before and after the WCHAN read. The page mapping changed from file-backed to anonymous, with smaps anonymous memory rising by 4 KiB. This confirms the sampled page-fault waitpoint, but not a PI-structure mutation or a working exploit.
+
+The canary stream was still short: RMG logged `sends=251/256`, and the one-shot peek covered 16,420,480 of 16,777,216 bytes (501/512 full order-3 chunks plus a partial chunk). No changes appeared in the covered bytes, so this is not a complete negative result. It matches the earlier producer-side short-send finding: this V41 build did not enable per-send tracing and did not record the short send errno.
+
+V41 stopped at the readiness guard before CFI/cache, physical read/write, root continuation, and KernelSU loading. RMG reported code 255 at the Exploit stage; the phone remained on the same boot ID with shell UID 2000, SELinux Enforcing, and no `/dev/ksu` or `/proc/ksu`. The V40 cache-gate correction remains unvalidated. An earlier send-trace control achieved all 256 full sends and complete 512/512 coverage but missed the waiter; the next candidate should combine that stream configuration with V41's first-D WCHAN capture.
+
+See the [V38–V41 report](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md) and its V41 section for run ID, hashes, detailed timings, and local evidence paths.
 
 ## Prior diagnostic update (2026-12-10; V36 KernelSU registration)
 
@@ -13735,3 +13722,9 @@ A follow-up source review found that the existing pipe physrw proof is a real ke
 One V37 RMG Next attempt on the exact profile reached the controlled pipe reclaim path, passed the global slab-count gate (`54 -> 48`), then the phone panicked with `usercopy_abort+0x90/0x94`. The durable log has no `pipe-cache-gate-match` or `pipe-cache-gate-miss`; source tracing places the next operation in `pipe_reclaim_cache_gate(-1)`, which begins a series of ashmem/configfs-backed kernel reads. The panic therefore narrows the failure window to that cache-validation step, but the missing kernel call trace prevents identifying the exact read or copy direction.
 
 The live kernel reports `CONFIG_HARDENED_USERCOPY=y` and `CONFIG_PANIC_ON_OOPS=y`; the supplied 5.4.289 source implements `usercopy_abort()` with `BUG()`. This matches the recorded panic class. The build allowed continuation into physical read/write and root flow, but crashed before pipe-cache validation completed, so marker correlation, physical read/write, root installation, and the V37 KernelSU watcher were not reached. After reboot, shell UID was 2000 and `/dev/ksu`, `/dev/ksud`, and `/proc/ksu` were absent. RMG's KernelSU install toggle is off; boot-root, reroot-at-boot, and restart-after-root remain off, while partition read-only mode remains on. See the [V37 source and run analysis](SM-G990B-G990BXXSLIZH2-V37-20261210.md). Raw bugreport and run logs remain local under the ignored `build/ksu-registration-watch-v37-20261210/` directory.
+
+### V41 bounded first-D WCHAN run (2026-12-10)
+
+One RMG Next COW-only attempt confirmed the target waiter's same-sample `D` state and `wchan=do_page_fault` while the trigger gate and pselect were active. Pagemap changed from file-backed to anonymous, and smaps anonymous memory rose by 4 KiB. The canary scan returned only 16,420,480 of 16,777,216 bytes (501/512 complete order-3 chunks plus a partial chunk); no changes were seen in the covered data, so the incomplete read cannot rule out a mutation in the missing tail.
+
+The payload stopped at its readiness guard (step 33, before CFI/cache) with `route_signal=0`; physical read/write, root continuation, and KernelSU loading did not run. Offline source review traced the incomplete stream to 251/256 nonblocking `SOCK_STREAM` sends, including one short positive send; the sender did not log the return errno. The next candidate should enable the bounded send trace and require all 256 64-KiB sends to complete before accepting a negative canary scan. RMG reported generic code 255 at the Exploit stage, but the phone stayed on the same boot ID, remained shell UID 2000 with SELinux Enforcing, and had no `/dev/ksu` or `/proc/ksu`. See the [V41 run details](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md#v41-bounded-first-d-wchan-run-2026-12-10); raw run artifacts remain local under the ignored `build/cow-only-first-dstate-wchan-v41-20261210/run/` directory.
