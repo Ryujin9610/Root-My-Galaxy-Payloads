@@ -2053,6 +2053,27 @@ static int rmg_diag_pi_pre_cmp_affinity_gate(
     }
   }
 
+  int waiter_target_tid = atomic_load_explicit(&waiter_tid,
+                                               memory_order_acquire);
+  cpu_set_t waiter_allowed;
+  CPU_ZERO(&waiter_allowed);
+  int waiter_affinity_ret = -1;
+  int waiter_affinity_errno = ESRCH;
+  unsigned long long waiter_allowed_bits = 0;
+  if (waiter_target_tid > 0) {
+    errno = 0;
+    waiter_affinity_ret = sched_getaffinity(waiter_target_tid,
+                                             sizeof(waiter_allowed),
+                                             &waiter_allowed);
+    waiter_affinity_errno = waiter_affinity_ret == 0 ? 0 : errno;
+    if (waiter_affinity_ret == 0)
+      waiter_allowed_bits = rmg_diag_strict_affinity_mask64(&waiter_allowed);
+  }
+  pr_info("RMG_PI_PRE_CMP_WAITER_AFFINITY tid=%d getaffinity=%d errno=%d "
+          "mask=%016llx route_waiter_cpu=%d\n",
+          waiter_target_tid, waiter_affinity_ret, waiter_affinity_errno,
+          waiter_allowed_bits, waiter_cpu);
+
   int current_cpu = sched_getcpu();
   int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
   int restored_matches = inherited_ret == 0 && restore_ret == 0 &&
