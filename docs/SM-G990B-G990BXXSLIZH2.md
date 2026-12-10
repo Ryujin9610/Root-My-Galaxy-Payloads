@@ -13788,9 +13788,22 @@ chunks. The ashmem fops pointer and all five fops slots matched. The payload
 stopped at step 42 before CFI, physical read/write, or root continuation;
 KernelSU remained unloaded and the phone stayed on the same boot ID.
 
-The supplied scheduler source shows that the `sched_setattr` syscall calls
-`rt_mutex_adjust_pi()`, but the rtmutex function returns immediately if the
-task has no `pi_blocked_on` waiter or has its own waiter. V45 did not measure
-that state. The next diagnostic is to trace why `CMP_REQUEUE_PI` returns
-`EDEADLK` and whether the target is PI-blocked at the setter call, while
-retaining the existing affinity gate and step-42 stop. See the [V45 run analysis](SM-G990B-G990BXXSLIZH2-V45-20261210.md) and [V38–V45 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+The V45 cycle snapshot and supplied 5.4.289 source explain `EDEADLK`: the
+waiter owns `f_pi_chain` and waits to requeue onto a target owned by a thread
+blocked on that chain. The proxy-lock chain walk rejects the cycle, and the
+waiter stays on `f_wait`. This failure enters the known CVE-2026-43499
+cleanup path: `remove_waiter()` uses the requeue caller's `current` task
+instead of the sleeping waiter's task when clearing `pi_blocked_on`, which
+can leave the waiter with a stale pointer. V45's successful scheduler
+setter/readback does not establish that `rt_mutex_adjust_pi()` traversed that
+pointer; the run did not directly read the target's `pi_blocked_on` or stale
+waiter contents. The unchanged canary means it did not observe the expected
+fake-waiter mutation. V45 also recorded nice `0 -> 1` while `/proc` effective
+priority stayed `20 -> 20`. The source's `rt_mutex_waiter_equal()` predicate
+compares the stale waiter priority against the task's effective priority,
+but that stale field was not captured. The next step is a source/layout audit
+of the stale waiter stack lifetime and the exact predicate inputs before
+designing another diagnostic. Keep the affinity gate and step-42 stop. See
+the [V45 run analysis](SM-G990B-G990BXXSLIZH2-V45-20261210.md),
+[V38–V45 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md), and
+[CVE source review](SM-G990B-G990BXXSLIZH2-crash-investigation.md#2026-11-24-source-review-of-readiness-stall).
