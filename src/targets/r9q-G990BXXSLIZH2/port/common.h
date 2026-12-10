@@ -128,6 +128,16 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #error "retention dose must retain at least one descriptor"
 #endif
 
+#ifndef RMG_DIAG_CONTROLLED_MM_RETAIN_SNAPSHOT_TRACE
+#define RMG_DIAG_CONTROLLED_MM_RETAIN_SNAPSHOT_TRACE 0
+#endif
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_SNAPSHOT_TRACE && \
+    (!RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE || \
+     !RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
+#error "per-retention snapshots require the bounded retention-dose collector and durable resource checkpoints"
+#endif
+
 #ifndef RMG_DIAG_CONTROLLED_MM_TIMING_TRACE
 #define RMG_DIAG_CONTROLLED_MM_TIMING_TRACE 0
 #endif

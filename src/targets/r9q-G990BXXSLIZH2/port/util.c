@@ -2567,6 +2567,15 @@ static int run_mm_retention_dose_control(void) {
                                     fd, NULL);
     }
 
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_SNAPSHOT_TRACE
+    if (group == target_group) {
+      char stage[64];
+      snprintf(stage, sizeof(stage), "mmcollect-retain-step-%02zu",
+               counts[group]);
+      mm_diag_resource_checkpoint(stage);
+    }
+#endif
+
     hint = counts[group] < batch ? base : 0;
   }
 

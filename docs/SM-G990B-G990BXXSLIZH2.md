@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V34 run on 2026-12-10)
+## Latest diagnostic update (2026-12-10; V35 run on 2026-12-10)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -16,9 +16,11 @@ V32 ran a same-boot unhinted immediate-close control: 69 children were reaped, e
 
 V34 ran the first 16-descriptor retention-dose control after a settled clean-boot baseline. It retained 16 distinct slots from one target group, reaped all 16 children, then closed all 16 descriptors successfully. The process FD count rose from 3 to 19 while held and returned to 3; `mm_struct` slabinfo stayed at 442 active objects / 13 slabs before, while held, after close, and in all six samples of a further five-minute watch. The native collector completed its planned diagnostic stop (status 42); RMG Next displayed its generic wrapper code 255. This is no measurable net slab-count change at this dose, not evidence that the references had no per-object effect: slabinfo does not expose `mm_count` or object ownership. The phone stayed on the same boot, with shell UID 2000, SELinux Enforcing, and no KernelSU nodes. CFI, physical read/write, root continuation, and KernelSU loading remained disabled. See the [V34 report](SM-G990B-G990BXXSLIZH2-V34-20261210.md).
 
+V35 added a durable `/proc/slabinfo` checkpoint after each accepted retained descriptor. It reached 128 candidate attempts, reaped 129 children including one hint fallback, and retained 15 unique slots in its target group (105 duplicates and 8 off-target candidates), one short of the 16-slot dose. All 15 descriptors closed successfully; the FD count returned from 18 to 3. Every per-retention, held, and released sample remained at 442 active objects / 442 objects / 13 slabs, and six post-run samples matched. The supplied SLUB source and config explain why this aggregate can stay flat when objects come from CPU-local freelists, so the result does not verify individual `mm_count` pins. V34 reached 16 slots in 16 attempts, showing variable collector hit rate. RMG Next's code 255 followed V35's planned status-42 collector stop; root continuation and KernelSU loading were off, so the missing `/dev/ksu` is expected. DirtyFrag auto-root was restored to its prior on setting after the watch. See the [V35 report](SM-G990B-G990BXXSLIZH2-V35-20261210.md).
+
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The V34 collector run is the latest
+records from separate payload builds. The V35 collector run is the latest
 diagnostic evidence; it does not validate the full exploit or KernelSU route.
 
 | Field | Value |
