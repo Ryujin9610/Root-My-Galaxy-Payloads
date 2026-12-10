@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V33 run on 2026-12-10)
+## Latest diagnostic update (2026-12-10; V34 run on 2026-12-10)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -14,9 +14,11 @@ V31 added per-descriptor close tracing to the same collector-only route. It comp
 
 V32 ran a same-boot unhinted immediate-close control: 69 children were reaped, every returned proc-mem descriptor closed successfully, and the `mm_struct` count stayed at 442 / 13 slabs through the run and its five-minute watch. V33 preserved V31's hint/base/slot progression while closing each descriptor immediately. It reaped 128 children, closed 128 descriptors successfully, accepted 32 unique slots with 96 duplicates, and did not fill a 34-slot group. The already-settled count remained 442 / 13 for all six samples of its five-minute watch. The result supports an association between descriptor retention and scan outcome, but does not establish that retention caused V31's +34; V33 began at the already-elevated 442 baseline and global slabinfo cannot identify object owners. Source review shows the normal userspace `close()` path runs queued `fput` work before returning to the payload, so deferred cleanup is not a strong explanation for the unchanged per-close slab count. The target delta retains the standard proc-mem `mmgrab()`/`mmdrop()` lifetime; Samsung's enabled FPUT watchdog and FIVE integrity hook do not alter `mm_count`. These source findings rely on the documented base-plus-delta recipe and are not a byte-for-byte comparison with the running kernel. See the [V32 report](SM-G990B-G990BXXSLIZH2-V32-20261210.md), [V33 report](SM-G990B-G990BXXSLIZH2-V33-20261210.md), [mm lifetime source audit](SM-G990B-G990BXXSLIZH2-mm-lifetime-source-audit-20261210.md), and [detailed crash investigation](SM-G990B-G990BXXSLIZH2-crash-investigation.md).
 
+V34 ran the first 16-descriptor retention-dose control after a settled clean-boot baseline. It retained 16 distinct slots from one target group, reaped all 16 children, then closed all 16 descriptors successfully. The process FD count rose from 3 to 19 while held and returned to 3; `mm_struct` slabinfo stayed at 442 active objects / 13 slabs before, while held, after close, and in all six samples of a further five-minute watch. The native collector completed its planned diagnostic stop (status 42); RMG Next displayed its generic wrapper code 255. This is no measurable net slab-count change at this dose, not evidence that the references had no per-object effect: slabinfo does not expose `mm_count` or object ownership. The phone stayed on the same boot, with shell UID 2000, SELinux Enforcing, and no KernelSU nodes. CFI, physical read/write, root continuation, and KernelSU loading remained disabled. See the [V34 report](SM-G990B-G990BXXSLIZH2-V34-20261210.md).
+
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The V33 collector run is the latest
+records from separate payload builds. The V34 collector run is the latest
 diagnostic evidence; it does not validate the full exploit or KernelSU route.
 
 | Field | Value |

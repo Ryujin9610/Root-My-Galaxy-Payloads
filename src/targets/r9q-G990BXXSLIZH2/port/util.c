@@ -2441,11 +2441,194 @@ static int run_mm_immediate_close_hint_control(void) {
              : 0;
 }
 #endif
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE
+static int run_mm_retention_dose_control(void) {
+  const size_t batch = ORDER3_SIZE / MM_STRUCT_SZ;
+  const size_t dose = CONTROLLED_RECLAIM_RETAIN_DOSE;
+  uintptr_t bases[CONTROLLED_RECLAIM_GROUPS] = {0};
+  size_t counts[CONTROLLED_RECLAIM_GROUPS] = {0};
+  unsigned char seen[CONTROLLED_RECLAIM_GROUPS *
+                     (ORDER3_SIZE / MM_STRUCT_SZ)] = {0};
+  int held_fds[CONTROLLED_RECLAIM_RETAIN_DOSE];
+  size_t group_count = 0;
+  size_t target_group = CONTROLLED_RECLAIM_GROUPS;
+  size_t attempts = 0;
+  size_t candidates = 0;
+  size_t accepted_slots = 0;
+  size_t duplicate_slots = 0;
+  size_t off_target_slots = 0;
+  size_t retained_count = 0;
+  int child_timed_out = 0;
+  int scan_timed_out = 0;
+  uintptr_t hint = 0;
+  int cpu_count = (int)sysconf(_SC_NPROCESSORS_ONLN);
+  uint64_t started = mm_diag_now_ms();
+  mm_diag_immediate_close_count = 0;
+  mm_diag_immediate_close_failures = 0;
+
+  if (dose > batch) {
+    rmg_diag_checkpoint("mmcollect-dose-invalid", dose, batch);
+    return 0;
+  }
+
+  mm_diag_resource_checkpoint("mmcollect-resource-before");
+  struct mm_slabinfo slab_before = {0};
+  int slab_before_ok = read_mm_slabinfo(&slab_before);
+  rmg_diag_checkpoint("mmcollect-cache-before", slab_before.active_objs,
+                      slab_before.num_objs);
+  rmg_diag_checkpoint("mmcollect-dose-control-start", dose,
+                      CONTROLLED_RECLAIM_SCAN_MAX);
+  rmg_diag_checkpoint("mmcollect-scan-start", 0, 0);
+
+  controlled_seed_order3_pages();
+  pin_to_core(0);
+
+  for (int attempt = 1;
+       attempt <= CONTROLLED_RECLAIM_SCAN_MAX && retained_count < dose;
+       attempt++) {
+    uint64_t elapsed = mm_diag_now_ms() - started;
+    if (elapsed >= RMG_DIAG_MM_SCAN_TIMEOUT_MS) {
+      scan_timed_out = 1;
+      rmg_diag_checkpoint("mmcollect-scan-timeout", elapsed, attempt);
+      break;
+    }
+
+    uintptr_t mm = 0;
+    int fd = controlled_leak_mm(cpu_count, hint, &mm, attempt);
+    attempts = (size_t)attempt;
+    if (fd == -2) {
+      child_timed_out = 1;
+      break;
+    }
+    if (fd < 0)
+      continue;
+    candidates++;
+
+    uintptr_t base = mm & ~(ORDER3_SIZE - 1);
+    size_t slot = (mm - base) / MM_STRUCT_SZ;
+    if (slot >= batch || base < DIRECT_MAP_BASE || base >= DIRECT_MAP_END) {
+      controlled_mm_immediate_close("dose-invalid", (size_t)attempt, fd,
+                                    NULL);
+      hint = 0;
+      continue;
+    }
+
+    size_t group = CONTROLLED_RECLAIM_GROUPS;
+    for (size_t i = 0; i < group_count; i++) {
+      if (bases[i] == base) {
+        group = i;
+        break;
+      }
+    }
+    if (group == CONTROLLED_RECLAIM_GROUPS &&
+        group_count < CONTROLLED_RECLAIM_GROUPS) {
+      group = group_count++;
+      bases[group] = base;
+      if (target_group == CONTROLLED_RECLAIM_GROUPS) {
+        target_group = group;
+        char details[96];
+        snprintf(details, sizeof(details), "base=%016zx,dose=%zu", base,
+                 dose);
+        rmg_diag_checkpoint_text("mmcollect-dose-target", group, attempt,
+                                 details);
+      }
+    }
+    if (group == CONTROLLED_RECLAIM_GROUPS) {
+      controlled_mm_immediate_close("dose-group-limit", (size_t)attempt,
+                                    fd, NULL);
+      hint = 0;
+      continue;
+    }
+
+    size_t index = group * batch + slot;
+    if (seen[index]) {
+      duplicate_slots++;
+      controlled_mm_immediate_close("dose-duplicate", (size_t)attempt, fd,
+                                    NULL);
+      hint = 0;
+      continue;
+    }
+
+    seen[index] = 1;
+    counts[group]++;
+    accepted_slots++;
+    if (group == target_group && retained_count < dose) {
+      held_fds[retained_count] = fd;
+      retained_count++;
+      char details[128];
+      snprintf(details, sizeof(details),
+               "fd=%d,base=%016zx,slot=%zu,target_slots=%zu,dose=%zu",
+               fd, base, slot, retained_count, dose);
+      rmg_diag_checkpoint_text("mmcollect-dose-retain", attempt,
+                               retained_count, details);
+    } else {
+      off_target_slots++;
+      controlled_mm_immediate_close("dose-off-target", (size_t)attempt,
+                                    fd, NULL);
+    }
+
+    hint = counts[group] < batch ? base : 0;
+  }
+
+  rmg_diag_checkpoint("mmcollect-dose-scan-end", attempts, candidates);
+  mm_diag_resource_checkpoint("mmcollect-resource-dose-held");
+  struct mm_slabinfo slab_held = {0};
+  int slab_held_ok = read_mm_slabinfo(&slab_held);
+  rmg_diag_checkpoint("mmcollect-dose-held-cache", slab_held.active_objs,
+                      slab_held.num_objs);
+
+  for (size_t i = 0; i < retained_count; i++) {
+    int close_errno = 0;
+    int close_result = controlled_mm_immediate_close(
+        "dose-release", i + 1, held_fds[i], &close_errno);
+    if (close_result != 0)
+      rmg_diag_checkpoint("mmcollect-dose-close-error", i + 1,
+                          close_errno);
+  }
+
+  mm_diag_resource_checkpoint("mmcollect-resource-dose-closed");
+  struct mm_slabinfo slab_after = {0};
+  int slab_after_ok = read_mm_slabinfo(&slab_after);
+  rmg_diag_checkpoint("mmcollect-cache-after", slab_after.active_objs,
+                      slab_after.num_objs);
+
+  size_t target_slots = target_group < group_count ? counts[target_group] : 0;
+  char summary[320];
+  snprintf(summary, sizeof(summary),
+           "planned=%d,dose=%zu,attempts=%zu,candidates=%zu,accepted=%zu,"
+           "target_group=%zu,target_slots=%zu,retained=%zu,duplicates=%zu,"
+           "off_target=%zu,close_events=%zu,close_failures=%zu,"
+           "dose_reached=%d,child_timeout=%d,scan_timeout=%d,"
+           "before_ok=%d,held_ok=%d,after_ok=%d",
+           CONTROLLED_RECLAIM_SCAN_MAX, dose, attempts, candidates,
+           accepted_slots, target_group, target_slots, retained_count,
+           duplicate_slots, off_target_slots, mm_diag_immediate_close_count,
+           mm_diag_immediate_close_failures, retained_count == dose,
+           child_timed_out, scan_timed_out, slab_before_ok, slab_held_ok,
+           slab_after_ok);
+  rmg_diag_checkpoint_text("mmcollect-dose-control-done", attempts,
+                           candidates, summary);
+  pr_info("mmcollect retention-dose result dose=%zu attempts=%zu candidates=%zu accepted=%zu target_group=%zu target_slots=%zu retained=%zu duplicates=%zu off_target=%zu close_events=%zu close_failures=%zu child_timeout=%d scan_timeout=%d elapsed_ms=%llu\n",
+          dose, attempts, candidates, accepted_slots, target_group,
+          target_slots, retained_count, duplicate_slots, off_target_slots,
+          mm_diag_immediate_close_count, mm_diag_immediate_close_failures,
+          child_timed_out, scan_timed_out,
+          (unsigned long long)(mm_diag_now_ms() - started));
+
+  return retained_count == dose && !child_timed_out && !scan_timed_out &&
+                 !mm_diag_immediate_close_failures && slab_before_ok &&
+                 slab_held_ok && slab_after_ok
+             ? 1
+             : 0;
+}
+#endif
 #endif
 
 #if RMG_DIAG_CONTROLLED_MM_TRACE_ACTIVE
 int run_mm_collection_diagnostic(void) {
-#if RMG_DIAG_CONTROLLED_MM_MATCH_HINTS
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE
+  return run_mm_retention_dose_control();
+#elif RMG_DIAG_CONTROLLED_MM_MATCH_HINTS
   return run_mm_immediate_close_hint_control();
 #elif RMG_DIAG_CONTROLLED_MM_IMMEDIATE_CLOSE
   return run_mm_immediate_close_control();

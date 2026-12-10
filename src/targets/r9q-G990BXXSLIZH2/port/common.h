@@ -112,6 +112,22 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #error "matched hint control requires immediate-close mode"
 #endif
 
+#ifndef RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE
+#define RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE 0
+#endif
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE && \
+    (!RMG_DIAG_CONTROLLED_MM_MATCH_HINTS || \
+     !RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE || \
+     !RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE || \
+     !defined(CONTROLLED_RECLAIM_RETAIN_DOSE) || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
+#error "retention dose requires matched hints, resource/close traces, and durable checkpoints"
+#endif
+#if RMG_DIAG_CONTROLLED_MM_RETAIN_DOSE && \
+    CONTROLLED_RECLAIM_RETAIN_DOSE < 1
+#error "retention dose must retain at least one descriptor"
+#endif
+
 #ifndef RMG_DIAG_CONTROLLED_MM_TIMING_TRACE
 #define RMG_DIAG_CONTROLLED_MM_TIMING_TRACE 0
 #endif
