@@ -1627,7 +1627,7 @@ void *owner_thread(void *arg __attribute__((unused))) {
     usleep(1000);
   }
 
-#if RMG_DIAG_PI_OWNER_NICE1
+#if RMG_DIAG_PI_OWNER_NICE1 && !RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
   errno = 0;
   rmg_diag_pi_owner_scheduler_snapshot("before-nice1", tid);
   errno = 0;
@@ -2802,7 +2802,7 @@ void run_main_route_threads(void) {
   }
 #endif
 
-#if RMG_DIAG_PI_OWNER_NICE1
+#if RMG_DIAG_PI_OWNER_NICE1 && !RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
   if (pre_cmp_gate_pass &&
       !atomic_load_explicit(&rmg_diag_pi_owner_nice_ready,
                             memory_order_acquire)) {
@@ -2817,6 +2817,11 @@ void run_main_route_threads(void) {
   } else if (pre_cmp_gate_pass) {
     rmg_diag_pi_owner_scheduler_snapshot(
         "pre-cmp-after-owner-block", atomic_load(&pi_owner_tid));
+  }
+#elif RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
+  if (pre_cmp_gate_pass) {
+    rmg_diag_pi_owner_scheduler_snapshot(
+        "pre-cmp-before-owner-nice1", atomic_load(&pi_owner_tid));
   }
 #endif
 
@@ -2844,6 +2849,57 @@ void run_main_route_threads(void) {
 #endif
     pr_info("CMP_REQUEUE_PI ret=%ld errno=%d (EDEADLK=%d)\n",
             requeue_ret, requeue_errno, EDEADLK);
+#if RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
+    int owner_nice_post_cmp_ok = 1;
+    if (requeue_ret == -1 && requeue_errno == EDEADLK) {
+      int owner_tid = atomic_load(&pi_owner_tid);
+      rmg_diag_pi_owner_scheduler_snapshot("before-post-cmp-nice1",
+                                           owner_tid);
+      errno = 0;
+      int owner_nice_set_ret = setpriority(PRIO_PROCESS, owner_tid, 1);
+      int owner_nice_set_errno = owner_nice_set_ret == 0 ? 0 : errno;
+      errno = 0;
+      int owner_nice_readback = getpriority(PRIO_PROCESS, owner_tid);
+      int owner_nice_readback_errno = errno;
+      rmg_diag_pi_owner_scheduler_snapshot("after-post-cmp-nice1",
+                                           owner_tid);
+      owner_nice_post_cmp_ok = owner_nice_set_ret == 0 &&
+                               owner_nice_set_errno == 0 &&
+                               owner_nice_readback_errno == 0 &&
+                               owner_nice_readback == 1;
+      pr_info("RMG_PI_OWNER_NICE1_AFTER_CMP tid=%d set_ret=%d "
+              "set_errno=%d readback=%d readback_errno=%d pass=%d\n",
+              owner_tid, owner_nice_set_ret, owner_nice_set_errno,
+              owner_nice_readback, owner_nice_readback_errno,
+              owner_nice_post_cmp_ok);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      char owner_nice_detail[160];
+      snprintf(owner_nice_detail, sizeof(owner_nice_detail),
+               "phase=after-cmp,set_ret=%d,set_errno=%d,readback=%d,"
+               "readback_errno=%d,pass=%d",
+               owner_nice_set_ret, owner_nice_set_errno,
+               owner_nice_readback, owner_nice_readback_errno,
+               owner_nice_post_cmp_ok);
+      rmg_diag_checkpoint_text("pi-owner-nice1-after-cmp", owner_tid,
+                               (unsigned long long)owner_nice_readback,
+                               owner_nice_detail);
+#endif
+      atomic_store_explicit(&rmg_diag_pi_owner_nice_ready,
+                            owner_nice_post_cmp_ok, memory_order_release);
+      if (owner_nice_post_cmp_ok) {
+#if RMG_DIAG_PI_CMP_CYCLE_TRACE
+        rmg_diag_pi_cmp_cycle_snapshot("post-owner-nice1", requeue_ret,
+                                       requeue_errno);
+#endif
+      } else {
+        atomic_store_explicit(&route_pre_cmp_abort, 1,
+                              memory_order_release);
+        atomic_store(&ghost_bug_armed, 0);
+        pr_warning("post-CMP owner nice1/readback failed; readiness "
+                   "signal will be skipped and waiter will time out\n");
+      }
+    }
+#endif
 #if RMG_DIAG_PI_CMP_CYCLE_TRACE
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
     atomic_store_explicit(&rmg_diag_pi_post_snapshot_start_us,
@@ -2865,6 +2921,11 @@ void run_main_route_threads(void) {
     pre_cmp_gate_pass = 0;
 #else
     if (requeue_ret == -1 && requeue_errno == EDEADLK) {
+#if RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
+      if (!owner_nice_post_cmp_ok) {
+        pr_warning("post-CMP owner nice gate rejected readiness route\n");
+      } else {
+#endif
 #if RMG_DIAG_PI_ABORT_ON_EDEADLK
       atomic_store_explicit(&route_pi_cycle_abort, 1, memory_order_release);
       atomic_store(&ghost_bug_armed, 0);
@@ -2894,6 +2955,9 @@ void run_main_route_threads(void) {
                             rmg_diag_pi_timing_now_us(), memory_order_release);
 #endif
       pr_info("SIGUSR1 -> waiter tid=%d ret=%ld\n", wtid, kr);
+#endif
+#if RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
+      }
 #endif
     }
 #endif

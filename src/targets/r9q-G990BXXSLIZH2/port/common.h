@@ -364,6 +364,12 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_PI_OWNER_NICE1
 #define RMG_DIAG_PI_OWNER_NICE1 0
 #endif
+#ifndef RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
+#define RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP 0
+#endif
+#if RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP && !RMG_DIAG_PI_OWNER_NICE1
+#error "post-CMP owner nice diagnostic requires the owner nice diagnostic"
+#endif
 #if defined(RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE) && \
     RMG_DIAG_UCLAMP_EFFECTIVE_PRIORITY_TRACE && \
     (!defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \

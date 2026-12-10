@@ -13829,3 +13829,23 @@ step 42 before CFI, physical read/write, or root continuation. KernelSU did
 not load and the phone remained on the same boot ID without `/dev/ksu`.
 See the [V49 run analysis](SM-G990B-G990BXXSLIZH2-V49-20261210.md) and
 [V38–V49 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+
+### V50 post-EDEADLK owner nice diagnostic (2026-12-11)
+
+One guarded V50 attempt changed the sleeping PI-lock owner to nice 1 after
+`CMP_REQUEUE_PI` returned `EDEADLK`. The owner priority changed from 20 to
+21, and the waiter's effective `/proc` priority changed from 20 to 21 when
+the readiness trigger applied nice 1. The pre-CMP gate passed with waiter
+CPU 6/helper CPU 4.
+
+The full 16 MiB canary scan found one changed chunk at offset `0xe0000`.
+The crafted canary reported changes in lock A, the fake task's PI link, its
+fake fops marker, and waiter-0's PI fields. The real ashmem fops pointer and
+all five real fops slots still matched. The payload stopped at step 42
+before CFI, physical read/write, or root continuation. The phone remained
+on the same boot ID during V50, with shell UID 2000, SELinux Enforcing, and
+no KernelSU nodes. This is evidence of progress in the guarded canary route,
+not evidence of root or a changed real fops table. The prior boot had
+reported `kernel_panic,bug` after a separate built-in CVE test flow; that
+reboot was not part of V50 and its cause is unconfirmed. See the [V50 run
+analysis](SM-G990B-G990BXXSLIZH2-V50-20261211.md).
