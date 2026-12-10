@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V40 readiness-route result)
+## Latest diagnostic update (2026-12-10; V40 result and V41 candidate)
 
 V39 reached the cache-gate read after dynamic CPU placement, the readiness
 gate, and the 35-byte CFI write/readback all passed. Samsung's saved panic log
@@ -8,14 +8,20 @@ identifies an 8-byte configfs read through the stale
 `data_addr(KMALLOC_CACHES)` alias hitting a `kernfs_iattrs_cache` SLUB object.
 V40 removes those stale-alias reads and was executed once through RMG Next's
 local-payload route; its attempt record confirms V40's SHA-256. It failed
-closed before the CFI and cache stages: the first two readiness cycles had no
-blocked waiter, and a later allowed-CPU mask contracted to `0x3f`, excluding
-consumer CPU 6. The V40 cache-gate correction remains unvalidated because that
-code was not reached. A separate Home-page CVE test used the APK-bundled
-`libpoc64.so` and panicked in the futex PI chain-walk; it was not a V40 result.
+closed before the CFI and cache stages. The first readiness cycle sampled a
+D-state while pselect was active, but the trace encoded
+`runnable_after_gate=0`; the monitor rejected it before counting a qualified
+waitpoint. Cycle 2 returned `EBADF`, and a later allowed-CPU mask contracted
+to `0x3f`, excluding consumer CPU 6. The V40 cache-gate correction remains
+unvalidated because that code was not reached. A separate Home-page CVE test
+used the APK-bundled `libpoc64.so` and panicked in the futex PI chain-walk; it
+was not a V40 result.
+A bounded V41 COW-only WCHAN diagnostic is built locally but has not been
+copied to or run on the phone; the task instruction requires explicit approval
+before executing it. See the
+[V38–V41 report](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
 Physical read/write proof, root continuation, and KernelSU loading remain
-disabled. See the
-[V38–V40 report](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+disabled.
 
 ## Prior diagnostic update (2026-12-10; V36 KernelSU registration)
 
