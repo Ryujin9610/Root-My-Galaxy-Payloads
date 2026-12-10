@@ -22,13 +22,15 @@ A standalone ADB-shell control then opened 16 ordinary `/proc/<pid>/mem` descrip
 
 A paired follow-up added an immediate-close condition on a second clean boot. It closed all 16 proc-mem FDs before child exit, then used the same 128-process burst and a 120-second observation window. The immediate-close baseline was 476 / 14 slabs and rose to 544 / 16 (+68 objects, two slabs); the retained-FD baseline was 408 / 12 and rose to 510 / 15 (+102 objects, three slabs). Both counts stayed elevated after all children and FDs were gone. Because the settled baselines differed by 68 objects / two slabs, the one-slab difference in growth cannot be attributed to FD lifetime. A third boot stayed at 442 / 13 and did not match the retained baseline, so no further unpaired run was made. See the [paired control report](SM-G990B-G990BXXSLIZH2-proc-mem-paired-control-20261210.md).
 
-A read-only KernelSU control-path audit checked the live phone and the exact G990B module pair. The current boot is complete on the expected fingerprint/kernel, but ADB is shell UID 2000, SELinux is Enforcing, `/proc/modules` has no `kernelsu` entry, and `/dev/ksu`, `/dev/ksud`, and `/proc/ksu` are absent. The only RMG package found is RMG Next. This matches the latest V35 collector run, which intentionally stopped before root continuation and KernelSU loading; the missing node is not evidence of a current driver failure. The Samsung patch creates `/dev/ksu` from `ksu_supercalls_init()` only when `CONFIG_KSU_LEGACY_SELINUX` is enabled. The packaged module contains both registration-result log strings, but static presence does not prove that a live module reached registration. `ksud` can use `/dev/ksu`, and late-load only changes permissions on an existing node. Exact artifact hashes, source conditions, and next diagnostic checkpoints are recorded in the [KernelSU control-path audit](SM-G990B-G990BXXSLIZH2-kernelsu-control-path-audit-20261210.md). The older hardware-success record in this report remains historical evidence and does not apply to the current clean boot.
+A read-only KernelSU control-path audit checked the live phone and the exact G990B module pair. The current boot is complete on the expected fingerprint/kernel, but ADB is shell UID 2000, SELinux is Enforcing, `/proc/modules` has no `kernelsu` entry, and `/dev/ksu`, `/dev/ksud`, and `/proc/ksu` are absent. The only RMG package found is RMG Next. This matches the latest V35 collector run, which intentionally stopped before root continuation and KernelSU loading; the missing node is not evidence of a current driver failure. The Samsung patch creates `/dev/ksu` from `ksu_supercalls_init()` only when `CONFIG_KSU_LEGACY_SELINUX` is enabled. The packaged module contains both registration-result log strings, but static presence does not prove that a live module reached registration. `ksud` can use `/dev/ksu`, and late-load only changes permissions on an existing node. The previous summary claim that this device had verified `/dev/ksu` control and hookless `su -c id` was incorrect: detailed 2026-11-23 and 2026-12-04 run histories record `KernelSU driver fd unavailable`. They establish module presence, and Candidate Q also established temporary root with the exact service hash, but not a working KernelSU control path. Exact artifact hashes, source conditions, and next diagnostic checkpoints are recorded in the [KernelSU control-path audit](SM-G990B-G990BXXSLIZH2-kernelsu-control-path-audit-20261210.md).
 
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
-with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The paired standalone control is the
+with an unlocked bootloader. Exploit and temporary-root results below are
+historical records from separate payload builds. Earlier summary text in this
+report overstated the KernelSU result; the retained logs do not verify a
+working `/dev/ksu` or `su` control path. The paired standalone control is the
 latest device diagnostic; V35 remains the latest RMG payload collector
-evidence. Neither validates the full exploit or KernelSU route.
+evidence. Neither validates the full current exploit and KernelSU route.
 
 | Field | Value |
 | --- | --- |
@@ -57,19 +59,17 @@ evidence. Neither validates the full exploit or KernelSU route.
   an unrelated later file close cannot follow a freed function table.
 - The exact KernelSU module passed the manual-relocation audit with no missing
   symbols, no module version entries, and no CRC mismatches.
-- The generic Root My Galaxy helper staged the final `ksud`, invoked
-  `late-load --ephemeral`, and verified the driver through `/dev/ksu`.
+- Correction: retained G990B run histories do not verify `/dev/ksu` control.
+  The 2026-11-23 run and 2026-12-04 Candidate Q both logged
+  `late-load: KernelSU driver fd unavailable`; see the detailed control-path
+  audit and crash investigation for the evidence.
 - Vendor `uname` has no Android KMI token, so `ksud` selected its sole embedded
   asset, `android16-5.4`; extracting that asset on-device reproduced SHA-256
   `927753d65ff813087ee84271c56f1e2b720a276cadebcb435c737b0767194823`.
-- `PATH=/data/adb/ksu/bin:$PATH su -c id` returned:
-
-```text
-uid=0(root) gid=0(root) groups=0(root) context=u:r:kernel:s0
-```
-
 - A rebuilt Root My Galaxy APK preserved the exact helper bytes in
-  `nativeLibraryDir` and displayed `KernelSU active` on-device.
+  `nativeLibraryDir` and displayed `KernelSU active`; later history review
+  showed that this UI state reflected module presence and did not verify the
+  control interface.
 - The kernel matched the official Manager certificate and crowned
   `me.weishu.kernelsu`. The stock Manager UI still labels Linux 5.4
   unsupported because its native client only scans inherited driver FDs; the

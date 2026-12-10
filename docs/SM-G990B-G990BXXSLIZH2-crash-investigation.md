@@ -858,11 +858,12 @@ installed `/data/adb/ksud` copy to compare its version, so equality of the
 installed copy with the staged candidate remains unverified.
 
 The selected artifact is an experimental variant, not the repository's
-documented hardware-proven pair. `kernelsu/README.md` describes
-`ksud-r9q-G990BXXSLIZH2-kdp` and
-`android16-5.4_kernelsu-r9q-G990BXXSLIZH2-kdp.ko` as the exact G990B pair that
-passed late-load, `/dev/ksu` control verification, and `su -c id`. That daemon
-is 4,844,920 bytes with SHA-256
+primary exact-target pair. At the time of this entry, `kernelsu/README.md`
+described `ksud-r9q-G990BXXSLIZH2-kdp` and
+`android16-5.4_kernelsu-r9q-G990BXXSLIZH2-kdp.ko` as hardware-proven. Later
+retained history superseded that claim: Candidate Q used the exact primary
+`ksud` and still reported `KernelSU driver fd unavailable`. That daemon is
+4,844,920 bytes with SHA-256
 `bafc40f0166418ec7564578d9f181083b33db6ae9815095a3cf67eba7ba551e9`; the
 profile instead selected the 4,849,960-byte proc-fallback candidate. This is
 the clearest actionable discrepancy found so far. It does not prove why the
@@ -876,7 +877,7 @@ The local RMG Next source tree already contains uncommitted changes that add a
 `LoadedWithoutControl` result and prevent a module-list entry alone from being
 treated as a usable KernelSU control channel. These files were not changed as
 part of this investigation. The next useful step is to compare the experimental
-candidate against the documented hardware-proven G990B pair, especially module
+candidate against the primary exact-target G990B pair, especially module
 registration and daemon control-fd behavior, and to resolve what the native-probe
 result represents in the installed app build. Do not try another exploit or
 restart this still-successful boot until a concrete fix is ready and separately
@@ -885,7 +886,7 @@ approved.
 No second exploit attempt or flash was performed. The drain-order exploit
 candidate remains separate from the supported exploit artifact. After verifying
 the local artifacts against the repo's exact-build records, the target manifest
-was changed back to the documented hardware-proven G990B `ksud` artifact
+was changed back to the primary exact-target G990B `ksud` artifact
 (SHA-256 `bafc40f0166418ec7564578d9f181083b33db6ae9815095a3cf67eba7ba551e9`).
 This affects a future payload download only; it does not replace or unload the
 experimental module already present in the current boot. A fresh controlled
