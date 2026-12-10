@@ -1936,10 +1936,95 @@ static void readiness_diag_monitor_placement_snapshot(const char *phase) {
 #endif
 
 #if RMG_PI_DYNAMIC_ROLE_PLACEMENT
+static void readiness_log_dynamic_role_file(const char *name,
+                                            const char *path) {
+  int saved_errno = errno;
+  char buffer[384] = {0};
+  size_t length = 0;
+  int read_errno = 0;
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    read_errno = errno ? errno : EIO;
+  } else {
+    ssize_t count;
+    do {
+      count = read(fd, buffer, sizeof(buffer) - 1);
+    } while (count < 0 && errno == EINTR);
+    if (count < 0) {
+      read_errno = errno ? errno : EIO;
+    } else {
+      length = (size_t)count;
+      buffer[length] = '\0';
+      for (size_t i = 0; i < length; i++) {
+        if (buffer[i] == '\n' || buffer[i] == '\r')
+          buffer[i] = ';';
+      }
+    }
+    close(fd);
+  }
+  pr_info("RMG_PI_DYNAMIC_ROLE_FILE name=%s path=%s read=%d errno=%d "
+          "value=%.*s\n",
+          name, path, read_errno == 0, read_errno, (int)length, buffer);
+  errno = saved_errno;
+}
+
+static void readiness_log_dynamic_role_runtime(const cpu_set_t *helper_allowed,
+                                               int waiter_core,
+                                               int helper_core,
+                                               int consumer_core) {
+  int saved_errno = errno;
+  int consumer_tid = rmg_diag_route_consumer_tid();
+  cpu_set_t consumer_mask;
+  CPU_ZERO(&consumer_mask);
+  errno = 0;
+  int consumer_ret = consumer_tid > 0
+      ? sched_getaffinity(consumer_tid, sizeof(consumer_mask), &consumer_mask)
+      : -1;
+  int consumer_errno = consumer_ret == 0 ? 0 :
+      consumer_tid > 0 ? (errno ? errno : EIO) : ESRCH;
+  int consumer_count = 0;
+  if (consumer_ret == 0) {
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++)
+      consumer_count += CPU_ISSET(cpu, &consumer_mask) ? 1 : 0;
+  }
+  errno = 0;
+  int helper_cpu = sched_getcpu();
+  int helper_cpu_errno = helper_cpu >= 0 ? 0 : (errno ? errno : EIO);
+  int helper_tid = (int)syscall(SYS_gettid);
+  pr_info("RMG_PI_DYNAMIC_ROLE_RUNTIME phase=mmap-helper-selection "
+          "waiter=%d helper=%d consumer=%d helper_tid=%ld helper_cpu=%d/%d "
+          "helper_allowed=%016llx consumer_tid=%d "
+          "consumer_affinity=%d/%d consumer_mask=%016llx "
+          "consumer_count=%d\n",
+          waiter_core, helper_core, consumer_core,
+          (long)helper_tid, helper_cpu, helper_cpu_errno,
+          readiness_affinity_mask64(helper_allowed), consumer_tid,
+          consumer_ret, consumer_errno,
+          consumer_ret == 0 ? readiness_affinity_mask64(&consumer_mask) : 0,
+          consumer_count);
+
+  char task_cgroup_path[96];
+  snprintf(task_cgroup_path, sizeof(task_cgroup_path),
+           "/proc/self/task/%d/cgroup", helper_tid);
+  readiness_log_dynamic_role_file("helper-cgroup", task_cgroup_path);
+  if (consumer_tid > 0) {
+    snprintf(task_cgroup_path, sizeof(task_cgroup_path),
+             "/proc/self/task/%d/cgroup", consumer_tid);
+    readiness_log_dynamic_role_file("consumer-cgroup", task_cgroup_path);
+  }
+  readiness_log_dynamic_role_file("online-cpus",
+                                  "/sys/devices/system/cpu/online");
+  readiness_log_dynamic_role_file("isolated-cpus",
+                                  "/sys/devices/system/cpu/isolated");
+  errno = saved_errno;
+}
+
 static int readiness_select_route_helper_core(const cpu_set_t *allowed,
                                               int waiter_core) {
   int preferred = rmg_diag_pi_helper_cpu();
   int consumer = rmg_diag_pi_consumer_cpu();
+  readiness_log_dynamic_role_runtime(allowed, waiter_core, preferred,
+                                     consumer);
   if (preferred >= 0 && preferred < CPU_SETSIZE &&
       preferred != waiter_core && preferred != consumer &&
       consumer >= 0 && consumer < CPU_SETSIZE &&
