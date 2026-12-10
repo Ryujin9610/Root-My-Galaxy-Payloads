@@ -828,17 +828,43 @@ long sched_setattr_tid_uclamp_nochange(
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("sched-uclamp-setattr-enter", tid, attr.sched_flags);
 #endif
+  struct local_sched_attr post_attr;
+  memset(&post_attr, 0, sizeof(post_attr));
+  post_attr.size = sizeof(post_attr);
   errno = 0;
   long set_ret = syscall(SYS_sched_setattr, tid, &attr, 0);
   int set_errno = errno;
+  errno = 0;
+  long post_get_ret =
+      syscall(SYS_sched_getattr, tid, &post_attr, sizeof(post_attr), 0);
+  int post_get_errno = post_get_ret == 0 ? 0 : errno;
   if (trace) {
     trace->set_ret = set_ret;
     trace->set_errno = set_errno;
+    trace->post_get_ret = post_get_ret;
+    trace->post_get_errno = post_get_errno;
+    trace->post_sched_policy = post_attr.sched_policy;
+    trace->post_sched_nice = post_attr.sched_nice;
+    trace->post_sched_flags = post_attr.sched_flags;
+    trace->post_sched_util_min = post_attr.sched_util_min;
+    trace->post_sched_util_max = post_attr.sched_util_max;
   }
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("sched-uclamp-setattr-return",
                       (unsigned long long)set_ret,
                       (unsigned long long)set_errno);
+  rmg_diag_checkpoint("sched-uclamp-post-getattr",
+                      (unsigned long long)post_get_ret,
+                      (unsigned long long)post_get_errno);
+  char post_state_text[160];
+  snprintf(post_state_text, sizeof(post_state_text),
+           "flags=%llu util=%u/%u",
+           (unsigned long long)post_attr.sched_flags,
+           post_attr.sched_util_min, post_attr.sched_util_max);
+  rmg_diag_checkpoint_text("sched-uclamp-post-state",
+                           post_attr.sched_policy,
+                           (unsigned long long)(long long)post_attr.sched_nice,
+                           post_state_text);
 #endif
   errno = set_errno;
   return set_ret;

@@ -1164,6 +1164,13 @@ struct sched_uclamp_call_trace {
   int set_attempted;
   long set_ret;
   int set_errno;
+  long post_get_ret;
+  int post_get_errno;
+  uint32_t post_sched_policy;
+  int32_t post_sched_nice;
+  uint64_t post_sched_flags;
+  uint32_t post_sched_util_min;
+  uint32_t post_sched_util_max;
 };
 
 struct mm_ctx {

@@ -5944,7 +5944,9 @@ void do_readiness_pause_route(void) {
       pr_info("UCLAMPTRACE attempt=%d tid=%d poll=%llu state=%d gate=%d "
               "runnable=%d active=%d recheck=%d get=%ld/%d policy=%u "
               "nice=%d->%d flags=%llu>%llu util=%u/%u set_attempted=%d "
-              "set=%ld/%d start_us=%lld end_us=%lld call_us=%d\n",
+              "set=%ld/%d post_get=%ld/%d post_policy=%u post_nice=%d "
+              "post_flags=%llu post_util=%u/%u "
+              "start_us=%lld end_us=%lld call_us=%d\n",
               route_attempt, trace->tid, trace->poll, trace->waiter_state,
               trace->trigger_gate, trace->runnable_after_gate,
               trace->pselect_active, trace->pselect_active_after_sample,
@@ -5954,13 +5956,19 @@ void do_readiness_pause_route(void) {
               (unsigned long long)trace->sched_flags_after,
               trace->sched_util_min, trace->sched_util_max,
               trace->set_attempted, trace->set_ret, trace->set_errno,
+              trace->post_get_ret, trace->post_get_errno,
+              trace->post_sched_policy, trace->post_sched_nice,
+              (unsigned long long)trace->post_sched_flags,
+              trace->post_sched_util_min, trace->post_sched_util_max,
               trace->call_start_us, trace->call_end_us, trace->call_us);
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-      char trace_text[256];
+      char trace_text[512];
       snprintf(trace_text, sizeof(trace_text),
                "state=%d gate=%d runnable=%d active=%d recheck=%d "
                "get=%ld/%d policy=%u nice=%d->%d flags=%llu>%llu "
-               "util=%u/%u set=%d:%ld/%d us=%d",
+               "util=%u/%u set=%d:%ld/%d post_get=%ld/%d "
+               "post_policy=%u post_nice=%d post_flags=%llu "
+               "post_util=%u/%u us=%d",
                trace->waiter_state, trace->trigger_gate,
                trace->runnable_after_gate, trace->pselect_active,
                trace->pselect_active_after_sample, trace->get_ret,
@@ -5970,6 +5978,10 @@ void do_readiness_pause_route(void) {
                (unsigned long long)trace->sched_flags_after,
                trace->sched_util_min, trace->sched_util_max,
                trace->set_attempted, trace->set_ret, trace->set_errno,
+               trace->post_get_ret, trace->post_get_errno,
+               trace->post_sched_policy, trace->post_sched_nice,
+               (unsigned long long)trace->post_sched_flags,
+               trace->post_sched_util_min, trace->post_sched_util_max,
                trace->call_us);
       rmg_diag_checkpoint_text("readiness-uclamp-call", trace->tid,
                                trace->poll, trace_text);
