@@ -22,6 +22,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define BOOTSTRAP_SOCK_PATH "/data/local/tmp/temp_su.sock"
@@ -517,6 +518,185 @@ static void capture_kernel_su_log(int fd) {
   close(fd);
 }
 
+static volatile sig_atomic_t stop_ksu_registration_watch;
+
+static void stop_ksu_registration_watch_signal(int signal_number) {
+  (void)signal_number;
+  stop_ksu_registration_watch = 1;
+}
+
+static unsigned long long ksu_registration_monotonic_ms(void) {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+    return 0;
+  }
+  return (unsigned long long)now.tv_sec * 1000ULL +
+         (unsigned long long)now.tv_nsec / 1000000ULL;
+}
+
+static void read_small_sysfs_file(
+    const char *path, char *out, size_t out_size) {
+  if (out_size == 0) {
+    return;
+  }
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    snprintf(out, out_size, "-");
+    return;
+  }
+  ssize_t count = read(fd, out, out_size - 1);
+  close(fd);
+  if (count < 0) {
+    snprintf(out, out_size, "read-error-%d", errno);
+    return;
+  }
+  out[count] = '\0';
+  for (ssize_t i = 0; i < count; ++i) {
+    if (out[i] == '\n' || out[i] == '\r') {
+      out[i] = '|';
+    }
+  }
+}
+
+static void read_ksu_proc_misc_line(char *out, size_t out_size) {
+  if (out_size == 0) {
+    return;
+  }
+  snprintf(out, out_size, "-");
+  int fd = open("/proc/misc", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    snprintf(out, out_size, "read-error-%d", errno);
+    return;
+  }
+  char contents[8192];
+  ssize_t count = read(fd, contents, sizeof(contents) - 1);
+  close(fd);
+  if (count < 0) {
+    snprintf(out, out_size, "read-error-%d", errno);
+    return;
+  }
+  contents[count] = '\0';
+  char *line = contents;
+  char *limit = contents + count;
+  while (line < limit) {
+    char *end = memchr(line, '\n', (size_t)(limit - line));
+    if (!end) {
+      end = limit;
+    }
+    size_t length = (size_t)(end - line);
+    while (length > 0 && line[length - 1] == '\r') {
+      --length;
+    }
+    if (length >= 4 && line[length - 4] == ' ' &&
+        memcmp(line + length - 3, "ksu", 3) == 0) {
+      size_t copy = length < out_size - 1 ? length : out_size - 1;
+      memcpy(out, line, copy);
+      out[copy] = '\0';
+      return;
+    }
+    line = end < limit ? end + 1 : limit;
+  }
+}
+
+static void ksu_registration_snapshot(char *out, size_t out_size) {
+  struct stat st;
+  int sysfs_exists = stat("/sys/class/misc/ksu", &st) == 0;
+  char sysfs_link[192] = "-";
+  char sysfs_dev[64] = "-";
+  char sysfs_uevent[256] = "-";
+  char proc_misc[96] = "-";
+  char dev_node[128] = "-";
+  if (sysfs_exists) {
+    ssize_t link_size = readlink("/sys/class/misc/ksu", sysfs_link,
+                                 sizeof(sysfs_link) - 1);
+    if (link_size < 0) {
+      snprintf(sysfs_link, sizeof(sysfs_link), "not-link-%d", errno);
+    } else {
+      sysfs_link[link_size] = '\0';
+    }
+    read_small_sysfs_file("/sys/class/misc/ksu/dev", sysfs_dev,
+                          sizeof(sysfs_dev));
+    read_small_sysfs_file("/sys/class/misc/ksu/uevent", sysfs_uevent,
+                          sizeof(sysfs_uevent));
+  }
+  read_ksu_proc_misc_line(proc_misc, sizeof(proc_misc));
+  if (stat("/dev/ksu", &st) == 0) {
+    snprintf(dev_node, sizeof(dev_node),
+             "rdev=%llu,mode=%o,uid=%u,gid=%u",
+             (unsigned long long)st.st_rdev, (unsigned int)(st.st_mode & 07777),
+             (unsigned int)st.st_uid, (unsigned int)st.st_gid);
+  } else {
+    snprintf(dev_node, sizeof(dev_node), "absent-errno-%d", errno);
+  }
+  snprintf(out, out_size,
+           "sysfs=%d,link=%s,dev=%s,uevent=%s,proc_misc=%s,node=%s",
+           sysfs_exists, sysfs_link, sysfs_dev, sysfs_uevent, proc_misc,
+           dev_node);
+}
+
+static void log_ksu_registration_snapshot(const char *event) {
+  char snapshot[768];
+  ksu_registration_snapshot(snapshot, sizeof(snapshot));
+  dprintf(STDERR_FILENO, "[ksu-watch] event=%s elapsed_ms=0 %s\n",
+          event, snapshot);
+}
+
+static int watch_ksu_registration_state(void) {
+  struct sigaction action;
+  memset(&action, 0, sizeof(action));
+  action.sa_handler = stop_ksu_registration_watch_signal;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGTERM, &action, NULL) != 0) {
+    dprintf(STDERR_FILENO,
+            "[ksu-watch] signal setup failed errno=%d\n", errno);
+    return 1;
+  }
+  stop_ksu_registration_watch = 0;
+  prctl(PR_SET_NAME, "ksu-reg-watch", 0, 0, 0);
+
+  unsigned long long started_ms = ksu_registration_monotonic_ms();
+  char previous[768];
+  char current[768];
+  ksu_registration_snapshot(previous, sizeof(previous));
+  dprintf(STDERR_FILENO, "[ksu-watch] event=start elapsed_ms=0 %s\n",
+          previous);
+  while (!stop_ksu_registration_watch) {
+    usleep(1000);
+    ksu_registration_snapshot(current, sizeof(current));
+    if (strcmp(previous, current) != 0) {
+      unsigned long long now_ms = ksu_registration_monotonic_ms();
+      dprintf(STDERR_FILENO,
+              "[ksu-watch] event=change elapsed_ms=%llu %s\n",
+              now_ms >= started_ms ? now_ms - started_ms : 0, current);
+      snprintf(previous, sizeof(previous), "%s", current);
+    }
+    unsigned long long now_ms = ksu_registration_monotonic_ms();
+    if (now_ms >= started_ms && now_ms - started_ms >= 30000ULL) {
+      dprintf(STDERR_FILENO, "[ksu-watch] event=limit elapsed_ms=30000\n");
+      break;
+    }
+  }
+  ksu_registration_snapshot(current, sizeof(current));
+  unsigned long long ended_ms = ksu_registration_monotonic_ms();
+  dprintf(STDERR_FILENO,
+          "[ksu-watch] event=stop elapsed_ms=%llu %s\n",
+          ended_ms >= started_ms ? ended_ms - started_ms : 0, current);
+  return 0;
+}
+
+static void stop_ksu_registration_watcher(pid_t watcher_pid) {
+  if (watcher_pid <= 0) {
+    return;
+  }
+  kill(watcher_pid, SIGTERM);
+  int status;
+  while (waitpid(watcher_pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      return;
+    }
+  }
+}
+
 static int run_kernelsu_late_load(struct su_request *request, int conn) {
   pid_t pid = fork();
   if (pid < 0) {
@@ -544,10 +724,25 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
     }
 
     int kmsg_fd = open_kernel_log_cursor();
+    log_ksu_registration_snapshot("before-loader");
+    pid_t watcher = fork();
+    if (watcher == 0) {
+      _exit(watch_ksu_registration_state());
+    }
+    if (watcher < 0) {
+      dprintf(STDERR_FILENO,
+              "[ksu-watch] fork failed errno=%d\n", errno);
+      watcher = -1;
+    } else {
+      /* Give the read-only watcher a first sample before module init starts. */
+      usleep(10000);
+    }
 
     pid_t loader = fork();
     if (loader < 0) {
       dprintf(STDERR_FILENO, "late-load: fork: %s\n", strerror(errno));
+      stop_ksu_registration_watcher(watcher);
+      log_ksu_registration_snapshot("after-loader-fork-failure");
       capture_kernel_su_log(kmsg_fd);
       _exit(12);
     }
@@ -562,6 +757,8 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
     }
 
     int loader_status = wait_status(loader);
+    stop_ksu_registration_watcher(watcher);
+    log_ksu_registration_snapshot("after-loader");
     capture_kernel_su_log(kmsg_fd);
     if (loader_status != 0) {
       _exit(loader_status);
