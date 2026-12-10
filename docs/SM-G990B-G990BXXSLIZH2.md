@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V35 run on 2026-12-10)
+## Latest diagnostic update (2026-12-10; standalone proc-mem control)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -18,10 +18,13 @@ V34 ran the first 16-descriptor retention-dose control after a settled clean-boo
 
 V35 added a durable `/proc/slabinfo` checkpoint after each accepted retained descriptor. It reached 128 candidate attempts, reaped 129 children including one hint fallback, and retained 15 unique slots in its target group (105 duplicates and 8 off-target candidates), one short of the 16-slot dose. All 15 descriptors closed successfully; the FD count returned from 18 to 3. Every per-retention, held, and released sample remained at 442 active objects / 442 objects / 13 slabs, and six post-run samples matched. The supplied SLUB source and config explain why this aggregate can stay flat when objects come from CPU-local freelists, so the result does not verify individual `mm_count` pins. V34 reached 16 slots in 16 attempts, showing variable collector hit rate. RMG Next's code 255 followed V35's planned status-42 collector stop; root continuation and KernelSU loading were off, so the missing `/dev/ksu` is expected. DirtyFrag auto-root was restored to its prior on setting after the watch. See the [V35 report](SM-G990B-G990BXXSLIZH2-V35-20261210.md).
 
+A standalone ADB-shell control then opened 16 ordinary `/proc/<pid>/mem` descriptors, released and reaped all 16 children, and held the descriptors for 120 seconds. While held, a separate ADB-shell sampler read `mm_struct` at 442 objects / 13 slabs. A second, independent cohort of 128 live child processes caused the sampler to observe 544 objects / 16 slabs (three new slabs) at uptime 12970.71. All burst children exited cleanly; the retained descriptors then closed, but slabinfo stayed at 544 / 16 through the remainder of 115 samples spanning about 130 seconds. This confirms the global counters register slab expansion under allocation pressure, while still not identifying which individual objects are pinned or promptly reflecting freed objects. The phone stayed on the same boot, `low_power=0`, SELinux Enforcing, and shell UID 2000; no RMG payload or root stage ran. See the [standalone proc-mem control report](SM-G990B-G990BXXSLIZH2-proc-mem-control-20261210.md).
+
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The V35 collector run is the latest
-diagnostic evidence; it does not validate the full exploit or KernelSU route.
+records from separate payload builds. The standalone control is the latest
+device diagnostic; V35 remains the latest RMG payload collector evidence.
+Neither validates the full exploit or KernelSU route.
 
 | Field | Value |
 | --- | --- |
