@@ -75,6 +75,24 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #define RMG_DIAG_CONTROLLED_MM_TRACE_ACTIVE 0
 #endif
 
+#ifndef RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE
+#define RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE 0
+#endif
+#if RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE && \
+    (!RMG_DIAG_CONTROLLED_MM_TRACE_ACTIVE || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
+#error "controlled-mm resource trace requires the active collector trace and durable checkpoints"
+#endif
+
+#ifndef RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE
+#define RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE 0
+#endif
+#if RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE && \
+    (!RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG)
+#error "controlled-mm close trace requires resource tracing and durable checkpoints"
+#endif
+
 #ifndef RMG_DIAG_CONTROLLED_MM_TIMING_TRACE
 #define RMG_DIAG_CONTROLLED_MM_TIMING_TRACE 0
 #endif

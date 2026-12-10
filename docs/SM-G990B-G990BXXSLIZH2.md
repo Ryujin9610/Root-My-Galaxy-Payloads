@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-09)
+## Latest diagnostic update (2026-12-10; V31 run on 2026-12-10)
 
 The first V28 imported-local run reached its CFI/configfs write and read, then missed the pipe-cache gate; it did not demonstrate the read-only pipe proof, physical read/write, root, or KernelSU load. A delayed `kernel_panic,fatal_exception` reboot followed several minutes later on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before that V28 run. The truncated delayed dump is consistent with the V28 failure path leaving `ASHMEM_MISC_FOPS` unrestored, but causation is not proven.
 
@@ -8,11 +8,13 @@ A one-attempt V28 repeat stopped at scan attempt 55 immediately after `mmcollect
 
 The V29 collector-only follow-up used the active bounded-wait mode (10-second child timeout) and completed 82 scan attempts. It reported one fully populated `mm_struct` slab group (34/34 objects), with 85 children reaped and no timeout. RMG UI showed generic code 255, while the native collector checkpoint recorded success. This mode intentionally exits after collection and did not run CFI, physical read/write, root, or KernelSU stages. Afterward the phone remained on the expected firmware and kernel, shell UID 2000, SELinux Enforcing, and without KernelSU device nodes. A five-minute read-only watch then reported 476 active `mm_struct` objects across 14 slabs in all 11 samples on the same boot; the cause remains unproven. Samsung source review confirms `/proc/<pid>/mem` holds an `mm_struct` reference until file release; the collector closes its tracked descriptors, so the residual needs process/fd-count instrumentation.
 
-See the [V28 report](SM-G990B-G990BXXSLIZH2-V28-20261209.md) and [V29 collector report](SM-G990B-G990BXXSLIZH2-V29-20261209.md).
+V30 added process and `/proc/self/fd` counters at the start, after scanning, and after descriptor close. One exact-profile RMG Next run completed 121 scan passes and reaped 121 children without a timeout. It retained 34 target descriptors and closed all of them successfully; the payload FD count returned from 37 to 3. The active `mm_struct` count rose from 476 to 510 during the run and remained 510 after close and throughout an 11-sample, five-minute watch. A later rebooted idle control rose from 340 to 408 during Android startup, then remained at 408 for all 11 samples over five minutes. V29 and V30 both showed a +34-object change after the collector; the cause remains unproven because the observations do not identify object owners or fully match background activity.
+
+V31 added per-descriptor close tracing to the same collector-only route. It completed 69 passes with 69 reaped children, closed all 34 selected descriptors successfully, and returned the payload FD count to 3. The global `mm_struct` count rose from 408 / 12 slabs before collection to 442 / 13 slabs afterward. It remained at 442 after every close and throughout all six samples of a five-minute watch. This is a third +34-object association across V29–V31, not proof of collector causality or object ownership. The same boot remained healthy on the expected firmware and kernel, shell UID 2000, SELinux Enforcing, without `/dev/ksu`, `/dev/ksud`, or `/proc/ksu`. No CFI, physical read/write, root continuation, or KernelSU load was attempted. See the [V28 report](SM-G990B-G990BXXSLIZH2-V28-20261209.md), [V29 collector report](SM-G990B-G990BXXSLIZH2-V29-20261209.md), [V30 resource-count report](SM-G990B-G990BXXSLIZH2-V30-20261209.md), and [V31 per-close report](SM-G990B-G990BXXSLIZH2-V31-20261210.md).
 
 This Shizuku-required profile targets a Galaxy S21 FE 5G (`r9q`, `SM-G990B`)
 with an unlocked bootloader. Hardware-success results below are historical
-records from separate payload builds. The V29 collector run is the latest
+records from separate payload builds. The V31 collector run is the latest
 diagnostic evidence; it does not validate the full exploit or KernelSU route.
 
 | Field | Value |

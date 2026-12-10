@@ -303,6 +303,80 @@ static int read_mm_slabinfo(struct mm_slabinfo *info) {
   return found;
 }
 
+#if RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE
+static int count_numeric_directory_entries(const char *path,
+                                           unsigned long *count_out) {
+  DIR *dir = opendir(path);
+  if (!dir)
+    return 0;
+
+  unsigned long count = 0;
+  errno = 0;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != NULL) {
+    const unsigned char *name = (const unsigned char *)entry->d_name;
+    if (!name[0])
+      continue;
+    int numeric = 1;
+    for (const unsigned char *ch = name; *ch; ch++) {
+      if (*ch < '0' || *ch > '9') {
+        numeric = 0;
+        break;
+      }
+    }
+    if (numeric)
+      count++;
+  }
+  int read_error = errno;
+  int close_error = closedir(dir);
+  if (read_error || close_error != 0)
+    return 0;
+
+  *count_out = count;
+  return 1;
+}
+
+static void mm_diag_resource_checkpoint(const char *stage) {
+  unsigned long processes = 0;
+  unsigned long fds = 0;
+  int proc_ok = count_numeric_directory_entries("/proc", &processes);
+  int fd_ok = count_numeric_directory_entries("/proc/self/fd", &fds);
+  /* The /proc/self/fd directory stream contributes one entry of its own. */
+  if (fd_ok && fds > 0)
+    fds--;
+
+  struct mm_slabinfo slab = {0};
+  int slab_ok = read_mm_slabinfo(&slab);
+  char details[192];
+  snprintf(details, sizeof(details),
+           "proc_ok=%d,fd_ok=%d,slab_ok=%d,mm_active=%lu,mm_objects=%lu,mm_slabs=%lu",
+           proc_ok, fd_ok, slab_ok, slab.active_objs, slab.num_objs,
+           slab.num_slabs);
+  pr_info("mmcollect resources stage=%s proc_ok=%d processes=%lu fd_ok=%d fds=%lu slab_ok=%d mm_active=%lu mm_objects=%lu mm_slabs=%lu\n",
+          stage, proc_ok, processes, fd_ok, fds, slab_ok,
+          slab.active_objs, slab.num_objs, slab.num_slabs);
+  rmg_diag_checkpoint_text(stage, processes, fds, details);
+}
+#endif
+
+#if RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE
+static void mm_diag_close_progress(const char *role, size_t index, int fd,
+                                   int close_result, int close_errno) {
+  struct mm_slabinfo slab = {0};
+  int slab_ok = read_mm_slabinfo(&slab);
+  char details[192];
+  snprintf(details, sizeof(details),
+           "role=%s,fd=%d,close_result=%d,close_errno=%d,slab_ok=%d,mm_active=%lu,mm_objects=%lu,mm_slabs=%lu",
+           role, fd, close_result, close_errno, slab_ok, slab.active_objs,
+           slab.num_objs, slab.num_slabs);
+  pr_info("mmcollect close-progress role=%s index=%zu fd=%d result=%d errno=%d slab_ok=%d mm_active=%lu mm_objects=%lu mm_slabs=%lu\n",
+          role, index, fd, close_result, close_errno, slab_ok,
+          slab.active_objs, slab.num_objs, slab.num_slabs);
+  rmg_diag_checkpoint_text("mmcollect-close-progress", index,
+                           (unsigned long long)(unsigned int)fd, details);
+}
+#endif
+
 unsigned long controlled_mm_slab_count(void) {
   struct mm_slabinfo info = {0};
   return read_mm_slabinfo(&info) ? info.num_slabs : 0;
@@ -2078,6 +2152,9 @@ int run_mm_collection_diagnostic(void) {
   uintptr_t buddy_base = 0;
   int buddy_guard_fd = -1;
   uint64_t started = mm_diag_now_ms();
+#if RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE
+  mm_diag_resource_checkpoint("mmcollect-resource-before");
+#endif
   struct mm_slabinfo slab_before = {0};
   int slab_before_ok = read_mm_slabinfo(&slab_before);
   pr_info("mmcollect cache stage=before-seed ok=%d active=%lu objects=%lu object_size=%lu objs_per_slab=%lu pages_per_slab=%lu active_slabs=%lu slabs=%lu\n",
@@ -2095,6 +2172,49 @@ int run_mm_collection_diagnostic(void) {
       &base, target_fds, &buddy_guard_fd, &buddy_base);
 
   size_t retained = 0;
+#if RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE
+  for (size_t i = 0; i < batch; i++) {
+    if (target_fds[i] >= 0)
+      retained++;
+  }
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("mmcollect-retained-fds", retained,
+                      buddy_guard_fd >= 0);
+#endif
+  mm_diag_resource_checkpoint("mmcollect-resource-after-scan");
+  size_t close_failures = 0;
+  size_t close_index = 0;
+  for (size_t i = 0; i < batch; i++) {
+    if (target_fds[i] >= 0) {
+      int fd = target_fds[i];
+      int close_result = close(fd);
+      int close_errno = close_result == 0 ? 0 : errno;
+      close_index++;
+      if (close_result != 0)
+        close_failures++;
+#if RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE
+      mm_diag_close_progress("target", close_index, fd, close_result,
+                             close_errno);
+#endif
+    }
+  }
+  if (buddy_guard_fd >= 0) {
+    int fd = buddy_guard_fd;
+    int close_result = close(fd);
+    int close_errno = close_result == 0 ? 0 : errno;
+    close_index++;
+    if (close_result != 0)
+      close_failures++;
+#if RMG_DIAG_CONTROLLED_MM_CLOSE_TRACE
+    mm_diag_close_progress("buddy", close_index, fd, close_result,
+                           close_errno);
+#endif
+  }
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("mmcollect-fd-close", retained, close_failures);
+#endif
+  mm_diag_resource_checkpoint("mmcollect-resource-after-close");
+#else
   for (size_t i = 0; i < batch; i++) {
     if (target_fds[i] >= 0) {
       retained++;
@@ -2103,6 +2223,7 @@ int run_mm_collection_diagnostic(void) {
   }
   if (buddy_guard_fd >= 0)
     close(buddy_guard_fd);
+#endif
   struct mm_slabinfo slab_after = {0};
   int slab_after_ok = read_mm_slabinfo(&slab_after);
   pr_info("mmcollect cache stage=after-close ok=%d active=%lu objects=%lu object_size=%lu objs_per_slab=%lu pages_per_slab=%lu active_slabs=%lu slabs=%lu\n",
