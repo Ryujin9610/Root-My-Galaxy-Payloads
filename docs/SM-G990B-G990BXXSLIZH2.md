@@ -13799,11 +13799,14 @@ setter/readback does not establish that `rt_mutex_adjust_pi()` traversed that
 pointer; the run did not directly read the target's `pi_blocked_on` or stale
 waiter contents. The unchanged canary means it did not observe the expected
 fake-waiter mutation. V45 also recorded nice `0 -> 1` while `/proc` effective
-priority stayed `20 -> 20`. The source's `rt_mutex_waiter_equal()` predicate
-compares the stale waiter priority against the task's effective priority,
-but that stale field was not captured. The next step is a source/layout audit
-of the stale waiter stack lifetime and the exact predicate inputs before
-designing another diagnostic. Keep the affinity gate and step-42 stop. See
+priority stayed `20 -> 20`. A source-based hypothesis is that the owner
+still blocked on `f_pi_chain` donates priority 120 to the waiter, so the
+effective priority stays equal to the stale proxy waiter's priority and
+`rt_mutex_waiter_equal()` returns early. The owner's effective priority and
+the stale waiter's `prio` field were not directly recorded. The next focused
+diagnostic is to record the owner's effective priority and set its nice to 1
+before it blocks on `f_pi_chain`, keeping the waiter's nice `+1` trigger, CPU
+gate, and step-42 stop. See
 the [V45 run analysis](SM-G990B-G990BXXSLIZH2-V45-20261210.md),
 [V38–V45 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md), and
 [CVE source review](SM-G990B-G990BXXSLIZH2-crash-investigation.md#2026-11-24-source-review-of-readiness-stall).
