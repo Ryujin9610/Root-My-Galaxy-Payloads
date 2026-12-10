@@ -13769,3 +13769,28 @@ same boot ID, with shell UID 2000, SELinux Enforcing, and no KernelSU nodes.
 The next diagnostic is an immediate read-only `sched_getattr` after the
 setter, logging policy, nice, flags, and uclamp minimum/maximum. Retain the
 existing affinity gate and safety stop. See the [V44 run analysis](SM-G990B-G990BXXSLIZH2-V44-20261210.md) and [V38–V44 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+
+### V45 post-setattr scheduler readback (2026-12-10)
+
+One V45 attempt added an immediate `sched_getattr` after the waiter
+`sched_setattr`. The setter returned `0/0`, and the readback returned
+`0/0` with policy 0, nice 1, flags 0, and uclamp minimum/maximum `0/1024`.
+This confirms the requested nice change took effect; the clamp values stayed
+at their defaults. The supplied 5.4.289 source shows that `sched_getattr`
+reports `SCHED_FLAG_RESET_ON_FORK` in `sched_flags` and returns uclamp values
+from the task's `uclamp_req`, so flags 0 is expected here and the unchanged
+clamp values are the relevant result.
+
+The route passed its pre-CMP gate, but `CMP_REQUEUE_PI` returned
+`EDEADLK`. SIGUSR1 entered the readiness route, the target was observed in
+`D` at `do_page_fault`, and the complete 16 MiB canary scan found no changed
+chunks. The ashmem fops pointer and all five fops slots matched. The payload
+stopped at step 42 before CFI, physical read/write, or root continuation;
+KernelSU remained unloaded and the phone stayed on the same boot ID.
+
+The supplied scheduler source shows that the `sched_setattr` syscall calls
+`rt_mutex_adjust_pi()`, but the rtmutex function returns immediately if the
+task has no `pi_blocked_on` waiter or has its own waiter. V45 did not measure
+that state. The next diagnostic is to trace why `CMP_REQUEUE_PI` returns
+`EDEADLK` and whether the target is PI-blocked at the setter call, while
+retaining the existing affinity gate and step-42 stop. See the [V45 run analysis](SM-G990B-G990BXXSLIZH2-V45-20261210.md) and [V38–V45 chronology](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
