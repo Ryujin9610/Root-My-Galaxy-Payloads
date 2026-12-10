@@ -1,6 +1,18 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V36 KernelSU registration)
+## Latest diagnostic update (2026-12-10; V40 cache-gate correction)
+
+V39 reached the cache-gate read after dynamic CPU placement, the readiness
+gate, and the 35-byte CFI write/readback all passed. Samsung's saved panic log
+now identifies the exact failure: an 8-byte configfs read through the stale
+`data_addr(KMALLOC_CACHES)` alias hit offset 0 of a `kernfs_iattrs_cache` SLUB
+object and triggered hardened-usercopy's `usercopy_abort+0x90/0x94`. V40
+removes reads through that stale alias and keeps the runtime-derived table
+comparison fail-closed. V40 built offline but has not yet been run on the
+phone. Physical read/write proof, root continuation, and KernelSU loading
+remain disabled. See the [V38–V40 report](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+
+## Prior diagnostic update (2026-12-10; V36 KernelSU registration)
 
 V36 was the first root-capable run to capture the KernelSU kernel log around
 the exact primary `ksud` invocation. The exploit reached its temporary-root
