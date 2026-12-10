@@ -104,6 +104,14 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #error "immediate-close control requires active collector, resource/close traces, and durable checkpoints"
 #endif
 
+#ifndef RMG_DIAG_CONTROLLED_MM_MATCH_HINTS
+#define RMG_DIAG_CONTROLLED_MM_MATCH_HINTS 0
+#endif
+#if RMG_DIAG_CONTROLLED_MM_MATCH_HINTS && \
+    !RMG_DIAG_CONTROLLED_MM_IMMEDIATE_CLOSE
+#error "matched hint control requires immediate-close mode"
+#endif
+
 #ifndef RMG_DIAG_CONTROLLED_MM_TIMING_TRACE
 #define RMG_DIAG_CONTROLLED_MM_TIMING_TRACE 0
 #endif

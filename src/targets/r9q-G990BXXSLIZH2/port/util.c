@@ -2275,11 +2275,179 @@ static int run_mm_immediate_close_control(void) {
              ? 1
              : 0;
 }
+
+#if RMG_DIAG_CONTROLLED_MM_MATCH_HINTS
+static int run_mm_immediate_close_hint_control(void) {
+  const size_t batch = ORDER3_SIZE / MM_STRUCT_SZ;
+  uintptr_t bases[CONTROLLED_RECLAIM_GROUPS] = {0};
+  size_t counts[CONTROLLED_RECLAIM_GROUPS] = {0};
+  unsigned char seen[CONTROLLED_RECLAIM_GROUPS *
+                     (ORDER3_SIZE / MM_STRUCT_SZ)] = {0};
+  size_t group_count = 0;
+  size_t attempts = 0;
+  size_t candidate_returns = 0;
+  size_t accepted_slots = 0;
+  size_t duplicate_slots = 0;
+  int child_timed_out = 0;
+  int scan_timed_out = 0;
+  size_t selected = CONTROLLED_RECLAIM_GROUPS;
+  uintptr_t hint = 0;
+  int cpu_count = (int)sysconf(_SC_NPROCESSORS_ONLN);
+  uint64_t started = mm_diag_now_ms();
+  mm_diag_immediate_close_count = 0;
+  mm_diag_immediate_close_failures = 0;
+
+  mm_diag_resource_checkpoint("mmcollect-resource-before");
+  struct mm_slabinfo slab_before = {0};
+  int slab_before_ok = read_mm_slabinfo(&slab_before);
+  rmg_diag_checkpoint("mmcollect-cache-before", slab_before.active_objs,
+                      slab_before.num_objs);
+  rmg_diag_checkpoint("mmcollect-hint-control-start", 0,
+                      CONTROLLED_RECLAIM_SCAN_MAX);
+  rmg_diag_checkpoint("mmcollect-scan-start", 0, 0);
+
+  controlled_seed_order3_pages();
+  pin_to_core(0);
+
+  for (int attempt = 1;
+       attempt <= CONTROLLED_RECLAIM_SCAN_MAX &&
+       selected == CONTROLLED_RECLAIM_GROUPS;
+       attempt++) {
+    uint64_t elapsed = mm_diag_now_ms() - started;
+    if (elapsed >= RMG_DIAG_MM_SCAN_TIMEOUT_MS) {
+      scan_timed_out = 1;
+      rmg_diag_checkpoint("mmcollect-scan-timeout", elapsed, attempt);
+      break;
+    }
+
+    uintptr_t mm = 0;
+    int fd = controlled_leak_mm(cpu_count, hint, &mm, attempt);
+    attempts = (size_t)attempt;
+    if (fd == -2) {
+      child_timed_out = 1;
+      break;
+    }
+    if (fd < 0)
+      continue;
+    candidate_returns++;
+
+    uintptr_t base = mm & ~(ORDER3_SIZE - 1);
+    size_t slot = (mm - base) / MM_STRUCT_SZ;
+    if (slot >= batch || base < DIRECT_MAP_BASE || base >= DIRECT_MAP_END) {
+      controlled_mm_immediate_close("hint-invalid", (size_t)attempt, fd,
+                                    NULL);
+      hint = 0;
+      continue;
+    }
+
+    size_t group = CONTROLLED_RECLAIM_GROUPS;
+    for (size_t i = 0; i < group_count; i++) {
+      if (bases[i] == base) {
+        group = i;
+        break;
+      }
+    }
+    if (group == CONTROLLED_RECLAIM_GROUPS &&
+        group_count < CONTROLLED_RECLAIM_GROUPS) {
+      group = group_count++;
+      bases[group] = base;
+    }
+    if (group == CONTROLLED_RECLAIM_GROUPS) {
+      controlled_mm_immediate_close("hint-group-limit", (size_t)attempt,
+                                    fd, NULL);
+      hint = 0;
+      continue;
+    }
+
+    size_t index = group * batch + slot;
+    if (seen[index]) {
+      duplicate_slots++;
+      controlled_mm_immediate_close("hint-duplicate", (size_t)attempt,
+                                    fd, NULL);
+      hint = 0;
+      continue;
+    }
+
+    seen[index] = 1;
+    counts[group]++;
+    accepted_slots++;
+    int close_errno = 0;
+    int close_result = controlled_mm_immediate_close(
+        "hint-candidate", (size_t)attempt, fd, &close_errno);
+    if (close_result != 0)
+      rmg_diag_checkpoint("mmcollect-hint-close-error", attempt,
+                          close_errno);
+
+    hint = counts[group] < batch ? base : 0;
+    if (counts[group] == batch)
+      selected = group;
+  }
+
+  size_t tracked_slots = 0;
+  size_t max_group_slots = 0;
+  char occupancy[224];
+  size_t occupancy_len = 0;
+  occupancy[0] = '\0';
+  for (size_t group = 0; group < group_count; group++) {
+    tracked_slots += counts[group];
+    if (counts[group] > max_group_slots)
+      max_group_slots = counts[group];
+    size_t remaining = sizeof(occupancy) - occupancy_len;
+    int written = snprintf(occupancy + occupancy_len, remaining,
+                           "%s%zu:%zu", group ? "," : "", group,
+                           counts[group]);
+    if (written < 0 || (size_t)written >= remaining)
+      break;
+    occupancy_len += (size_t)written;
+  }
+  rmg_diag_checkpoint_text("mmcollect-hint-group-occupancy", group_count,
+                           selected != CONTROLLED_RECLAIM_GROUPS,
+                           occupancy);
+  rmg_diag_checkpoint("mmcollect-scan-end", group_count,
+                      selected != CONTROLLED_RECLAIM_GROUPS);
+  mm_diag_resource_checkpoint("mmcollect-resource-after-close");
+
+  struct mm_slabinfo slab_after = {0};
+  int slab_after_ok = read_mm_slabinfo(&slab_after);
+  rmg_diag_checkpoint("mmcollect-cache-after", slab_after.active_objs,
+                      slab_after.num_objs);
+  char summary[256];
+  snprintf(summary, sizeof(summary),
+           "planned=%d,attempts=%zu,candidates=%zu,accepted=%zu,"
+           "duplicates=%zu,groups=%zu,slots=%zu,max_group=%zu,"
+           "selected=%d,close_events=%zu,"
+           "close_failures=%zu,child_timeout=%d,scan_timeout=%d,"
+           "before_ok=%d,after_ok=%d",
+           CONTROLLED_RECLAIM_SCAN_MAX, attempts, candidate_returns,
+           accepted_slots, duplicate_slots, group_count, tracked_slots,
+           max_group_slots, selected != CONTROLLED_RECLAIM_GROUPS,
+           mm_diag_immediate_close_count,
+           mm_diag_immediate_close_failures, child_timed_out, scan_timed_out,
+           slab_before_ok, slab_after_ok);
+  rmg_diag_checkpoint_text("mmcollect-hint-control-done", attempts,
+                           candidate_returns, summary);
+  pr_info("mmcollect hint-close result attempts=%zu candidates=%zu accepted=%zu duplicates=%zu groups=%zu slots=%zu max_group=%zu selected=%d close_events=%zu close_failures=%zu child_timeout=%d scan_timeout=%d elapsed_ms=%llu\n",
+          attempts, candidate_returns, accepted_slots, duplicate_slots,
+          group_count, tracked_slots, max_group_slots,
+          selected != CONTROLLED_RECLAIM_GROUPS,
+          mm_diag_immediate_close_count, mm_diag_immediate_close_failures,
+          child_timed_out, scan_timed_out,
+          (unsigned long long)(mm_diag_now_ms() - started));
+
+  return attempts > 0 && !child_timed_out && !scan_timed_out &&
+                 !mm_diag_immediate_close_failures && slab_before_ok &&
+                 slab_after_ok
+             ? 1
+             : 0;
+}
+#endif
 #endif
 
 #if RMG_DIAG_CONTROLLED_MM_TRACE_ACTIVE
 int run_mm_collection_diagnostic(void) {
-#if RMG_DIAG_CONTROLLED_MM_IMMEDIATE_CLOSE
+#if RMG_DIAG_CONTROLLED_MM_MATCH_HINTS
+  return run_mm_immediate_close_hint_control();
+#elif RMG_DIAG_CONTROLLED_MM_IMMEDIATE_CLOSE
   return run_mm_immediate_close_control();
 #endif
   const size_t batch = ORDER3_SIZE / MM_STRUCT_SZ;
