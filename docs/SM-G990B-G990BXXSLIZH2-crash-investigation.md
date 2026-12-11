@@ -11,7 +11,12 @@ read/write, root continuation, or KernelSU loading followed. RMG Next's
 The phone remained on the same boot ID with SELinux Enforcing and no KSU node
 or module. The candidate service was downloaded and verified but never loaded,
 so this run says nothing about its driver registration behavior. The manifest
-has been restored to the established service. See the [V63/V64 report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
+has been restored to the established service. Offline source review found
+that V64's normal route completion did not stop or join `consumer_thread()`,
+which spins on `punch_consume_stop` after its work flag clears. V65 adds that
+cleanup and builds, but was not installed or run. Its full-route flags still
+need a fail-closed diagnostic profile before any phone run. See the [V63/V64
+report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
 
 ## V57 panic and V58/V59 controls
 

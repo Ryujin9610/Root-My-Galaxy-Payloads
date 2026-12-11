@@ -3495,6 +3495,16 @@ void run_main_route_threads(void) {
     usleep(10000);
   }
 
+  /* The consumer's outer loop is intentionally persistent while the route
+   * runs, but it must not outlive the route. Otherwise it keeps yielding in
+   * consumer_thread() after punch_consume_go returns to zero and prevents the
+   * Shizuku shell command from finishing. */
+  atomic_store(&punch_consume_go, 0);
+  atomic_store(&punch_consume_stop, 1);
+  int consumer_join = pthread_join(consumer, NULL);
+  pr_info("RMG_PI_ROUTE_CONSUMER_CLEANUP stop=1 join=%d route_done=1\n",
+          consumer_join);
+
 #if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
   int post_cleanup_probe_state = 0;
   for (int i = 0; i < 10000; i++) {
@@ -3557,9 +3567,8 @@ void run_main_route_threads(void) {
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE
   if (!pre_cmp_gate_pass) {
     int waiter_join = pthread_join(waiter, NULL);
-    int consumer_join = pthread_join(consumer, NULL);
-    pr_info("RMG_PI_ROUTE_ABORT joins waiter=%d consumer=%d cmp_called=%d\n",
-            waiter_join, consumer_join, cmp_requeue_issued);
+    pr_info("RMG_PI_ROUTE_ABORT waiter_join=%d cmp_called=%d\n",
+            waiter_join, cmp_requeue_issued);
   }
 #endif
 

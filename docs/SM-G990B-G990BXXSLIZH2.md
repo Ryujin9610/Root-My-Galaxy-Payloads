@@ -14056,3 +14056,14 @@ The temporary manifest selection was restored to the established G990B
 KernelSU service. Do not rerun V64 unchanged. First inspect the route's
 step-33 exit and the CPU-bound post-route shell behavior offline. The detailed
 build, mask, hashes, limits, and result screen are in the [V63/V64 report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
+
+That source review found that `consumer_thread()` spins on `punch_consume_stop`
+after `punch_consume_go` returns to zero, while the normal
+`run_main_route_threads()` completion path did not stop or join the consumer.
+This is the strongest source explanation for V64's CPU-bound child; the run
+did not include a per-thread snapshot to directly identify it. V65 adds a
+stop-and-join on normal route completion and builds successfully (196,152
+bytes; SHA-256 `cc104b6f4f14f4eb56cbf857dbb47615340e8532a648c15212038883b2079db7`).
+It remains build-only and was not installed. The next phone candidate should
+stop before CFI, physical read/write, and root continuation. See the [V63/V64
+report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
