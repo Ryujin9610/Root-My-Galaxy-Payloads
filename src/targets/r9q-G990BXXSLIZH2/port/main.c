@@ -86,6 +86,10 @@ atomic_int route_waiter_pin_errno;
 atomic_int route_consumer_pin_ready;
 atomic_int route_consumer_pin_errno;
 static atomic_int route_consumer_tid;
+static atomic_int route_consumer_requested_cpu = ATOMIC_VAR_INIT(-1);
+static atomic_int route_consumer_selected_cpu = ATOMIC_VAR_INIT(-1);
+static atomic_int route_consumer_current_cpu = ATOMIC_VAR_INIT(-1);
+static atomic_ullong route_consumer_affinity_mask = ATOMIC_VAR_INIT(0);
 int rmg_diag_route_consumer_tid(void) {
   return atomic_load_explicit(&route_consumer_tid, memory_order_acquire);
 }
@@ -1749,13 +1753,15 @@ void *owner_thread(void *arg __attribute__((unused))) {
 
 void *consumer_thread(void *arg __attribute__((unused))) {
   disable_rseq_for_thread();
-#if RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
+#if RMG_DIAG_PI_PRE_CMP_MASK_GATE || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
     (defined(RMG_DIAG_COW_CONSUMER_STATE_TRACE) && \
      RMG_DIAG_COW_CONSUMER_STATE_TRACE)
   atomic_store_explicit(&route_consumer_tid, (int)syscall(SYS_gettid),
                         memory_order_release);
 #endif
+  int requested_consumer_cpu = RMG_DIAG_CONSUMER_CORE;
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
+  requested_consumer_cpu = rmg_diag_pi_consumer_cpu();
   while (!atomic_load_explicit(&route_waiter_pin_ready,
                                memory_order_acquire)) {
     usleep(1000);
@@ -1769,12 +1775,12 @@ void *consumer_thread(void *arg __attribute__((unused))) {
     return NULL;
   }
   int pin_ok = rmg_diag_widen_and_pin_exact_cpu(
-      rmg_diag_pi_consumer_cpu(), "consumer");
+      requested_consumer_cpu, "consumer");
   int pin_errno = pin_ok ? 0 : (errno ? errno : EINVAL);
   atomic_store(&route_consumer_pin_errno, pin_errno);
-  atomic_store_explicit(&route_consumer_pin_ready, 1,
-                        memory_order_release);
   if (!pin_ok) {
+    atomic_store_explicit(&route_consumer_pin_ready, 1,
+                          memory_order_release);
     rmg_diag_record_placement_error(pin_errno);
     return NULL;
   }
@@ -1788,10 +1794,59 @@ void *consumer_thread(void *arg __attribute__((unused))) {
   int waiter_core = atomic_load_explicit(&route_waiter_core,
                                          memory_order_acquire);
   rmg_diag_pin_consumer_with_allowed_affinity(
-      RMG_DIAG_CONSUMER_CORE, waiter_core);
+      requested_consumer_cpu, waiter_core);
 #else
-  pin_to_core_ex(RMG_DIAG_CONSUMER_CORE,
+  pin_to_core_ex(requested_consumer_cpu,
                  atomic_load(&route_waiter_core));
+#endif
+#if RMG_DIAG_PI_PRE_CMP_MASK_GATE
+  cpu_set_t consumer_effective;
+  CPU_ZERO(&consumer_effective);
+  errno = 0;
+  int consumer_affinity_ret = sched_getaffinity(
+      0, sizeof(consumer_effective), &consumer_effective);
+  int consumer_affinity_errno = consumer_affinity_ret == 0 ? 0 : errno;
+  unsigned long long consumer_affinity_bits = consumer_affinity_ret == 0
+      ? rmg_diag_strict_affinity_mask64(&consumer_effective) : 0;
+  int consumer_affinity_count = 0;
+  int selected_consumer_cpu = -1;
+  if (consumer_affinity_ret == 0) {
+    for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++) {
+      if (CPU_ISSET(cpu, &consumer_effective)) {
+        consumer_affinity_count++;
+        selected_consumer_cpu = cpu;
+      }
+    }
+  }
+  errno = 0;
+  int consumer_current_cpu = sched_getcpu();
+  int consumer_current_errno = consumer_current_cpu >= 0 ? 0 : errno;
+  int consumer_pin_errno = consumer_affinity_ret != 0
+      ? (consumer_affinity_errno ? consumer_affinity_errno : EIO)
+      : consumer_affinity_count != 1 ||
+            consumer_current_cpu != selected_consumer_cpu
+          ? EINVAL : 0;
+  atomic_store_explicit(&route_consumer_requested_cpu,
+                        requested_consumer_cpu, memory_order_release);
+  atomic_store_explicit(&route_consumer_selected_cpu,
+                        consumer_affinity_count == 1
+                            ? selected_consumer_cpu : -1,
+                        memory_order_release);
+  atomic_store_explicit(&route_consumer_current_cpu, consumer_current_cpu,
+                        memory_order_release);
+  atomic_store_explicit(&route_consumer_affinity_mask,
+                        consumer_affinity_bits, memory_order_release);
+  atomic_store_explicit(&route_consumer_pin_errno, consumer_pin_errno,
+                        memory_order_release);
+  atomic_store_explicit(&route_consumer_pin_ready, 1, memory_order_release);
+  pr_info("RMG_PI_ROUTE_CONSUMER_PIN tid=%d requested=%d selected=%d "
+          "affinity_ret=%d errno=%d mask=%016llx count=%d "
+          "current=%d current_errno=%d ready=1 pin_errno=%d\n",
+          (int)syscall(SYS_gettid), requested_consumer_cpu,
+          consumer_affinity_count == 1 ? selected_consumer_cpu : -1,
+          consumer_affinity_ret, consumer_affinity_errno,
+          consumer_affinity_bits, consumer_affinity_count,
+          consumer_current_cpu, consumer_current_errno, consumer_pin_errno);
 #endif
 #if RMG_DIAG_THREAD_AFFINITY_TRACE
   rmg_diag_thread_affinity_snapshot("route_consumer_ready", 0,
@@ -1907,6 +1962,10 @@ void reset_main_route_state(void) {
   atomic_store(&route_consumer_pin_ready, 0);
   atomic_store(&route_consumer_pin_errno, 0);
   atomic_store(&route_consumer_tid, 0);
+  atomic_store(&route_consumer_requested_cpu, -1);
+  atomic_store(&route_consumer_selected_cpu, -1);
+  atomic_store(&route_consumer_current_cpu, -1);
+  atomic_store(&route_consumer_affinity_mask, 0);
   atomic_store(&route_placement_error, 0);
   atomic_store(&waiter_waiting, 0);
   atomic_store(&sanitize_ready, 0);
@@ -2040,7 +2099,7 @@ static void rmg_diag_pi_cmp_cycle_snapshot(const char *phase, long cmp_ret,
 
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE
 static int rmg_diag_pi_pre_cmp_affinity_gate(
-    int waiter_cpu, int helper_cpu,
+    int waiter_cpu, int helper_cpu, int consumer_cpu,
     unsigned long long *allowed_bits_out) {
   cpu_set_t inherited, all_cpus, allowed, restored;
   CPU_ZERO(&inherited);
@@ -2112,6 +2171,57 @@ static int rmg_diag_pi_pre_cmp_affinity_gate(
           waiter_target_tid, waiter_affinity_ret, waiter_affinity_errno,
           waiter_allowed_bits, waiter_cpu);
 
+  int consumer_target_tid = atomic_load_explicit(&route_consumer_tid,
+                                                 memory_order_acquire);
+  int consumer_requested = atomic_load_explicit(
+      &route_consumer_requested_cpu, memory_order_acquire);
+  int consumer_selected = atomic_load_explicit(
+      &route_consumer_selected_cpu, memory_order_acquire);
+  int consumer_current = atomic_load_explicit(
+      &route_consumer_current_cpu, memory_order_acquire);
+  int consumer_ready = atomic_load_explicit(&route_consumer_pin_ready,
+                                            memory_order_acquire);
+  int consumer_pin_errno = atomic_load_explicit(&route_consumer_pin_errno,
+                                                memory_order_acquire);
+  unsigned long long consumer_recorded_mask = atomic_load_explicit(
+      &route_consumer_affinity_mask, memory_order_acquire);
+  cpu_set_t consumer_allowed;
+  CPU_ZERO(&consumer_allowed);
+  int consumer_affinity_ret = -1;
+  int consumer_affinity_errno = ESRCH;
+  unsigned long long consumer_allowed_bits = 0;
+  if (consumer_target_tid > 0) {
+    errno = 0;
+    consumer_affinity_ret = sched_getaffinity(consumer_target_tid,
+                                               sizeof(consumer_allowed),
+                                               &consumer_allowed);
+    consumer_affinity_errno = consumer_affinity_ret == 0 ? 0 : errno;
+    if (consumer_affinity_ret == 0)
+      consumer_allowed_bits =
+          rmg_diag_strict_affinity_mask64(&consumer_allowed);
+  }
+  int consumer_allowed_count = 0;
+  if (consumer_affinity_ret == 0) {
+    for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++)
+      consumer_allowed_count += CPU_ISSET(cpu, &consumer_allowed) ? 1 : 0;
+  }
+  int consumer_affinity_pass = consumer_ready && consumer_pin_errno == 0 &&
+      consumer_target_tid > 0 && consumer_requested >= 0 &&
+      consumer_selected >= 0 && consumer_selected == consumer_cpu &&
+      consumer_current == consumer_cpu && consumer_affinity_ret == 0 &&
+      consumer_allowed_count == 1 &&
+      consumer_allowed_bits == (1ULL << consumer_cpu) &&
+      consumer_recorded_mask == consumer_allowed_bits;
+  pr_info("RMG_PI_PRE_CMP_CONSUMER_AFFINITY tid=%d ready=%d pin_errno=%d "
+          "requested=%d selected=%d current_at_pin=%d "
+          "getaffinity=%d errno=%d mask=%016llx recorded=%016llx "
+          "single_cpu=%d pass=%d\n",
+          consumer_target_tid, consumer_ready, consumer_pin_errno,
+          consumer_requested, consumer_selected, consumer_current,
+          consumer_affinity_ret, consumer_affinity_errno,
+          consumer_allowed_bits, consumer_recorded_mask,
+          consumer_allowed_count == 1, consumer_affinity_pass);
+
   int current_cpu = sched_getcpu();
   int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
   int restored_matches = inherited_ret == 0 && restore_ret == 0 &&
@@ -2121,28 +2231,33 @@ static int rmg_diag_pi_pre_cmp_affinity_gate(
                     observer_cpu >= 0 && observer_cpu < 64 &&
                     observer_cpu < CPU_SETSIZE &&
                     waiter_cpu != helper_cpu &&
+                    waiter_cpu != consumer_cpu &&
+                    helper_cpu != consumer_cpu &&
                     waiter_cpu != observer_cpu &&
-                    helper_cpu != observer_cpu;
+                    helper_cpu != observer_cpu &&
+                    consumer_cpu != observer_cpu;
   unsigned long long required_roles = roles_valid
       ? (1ULL << waiter_cpu) | (1ULL << helper_cpu) |
-            (1ULL << observer_cpu)
+            (1ULL << consumer_cpu) | (1ULL << observer_cpu)
       : 0;
   int roles_allowed = allowed_ret == 0 && roles_valid &&
       (allowed_bits & required_roles) == required_roles;
   int passed = inherited_ret == 0 && widen_ret == 0 && allowed_ret == 0 &&
-      roles_allowed && restored_matches;
+      roles_allowed && restored_matches && consumer_affinity_pass;
   *allowed_bits_out = allowed_bits;
   pr_info("RMG_PI_PRE_CMP_AFFINITY inherited=%016llx/%d/%d "
           "widen=%d/%d allowed=%016llx/%d/%d restore=%d/%d "
           "restored=%016llx/%d/%d restored_match=%d current_cpu=%d "
-          "waiter=%d helper=%d observer=%d required_roles=%016llx "
-          "roles_allowed=%d "
+          "waiter=%d helper=%d consumer=%d observer=%d "
+          "required_roles=%016llx roles_allowed=%d "
+          "consumer_affinity_pass=%d "
           "pass=%d\n",
           inherited_bits, inherited_ret, inherited_errno, widen_ret,
           widen_errno, allowed_bits, allowed_ret, allowed_errno, restore_ret,
           restore_errno, restored_bits, restored_ret, restored_errno,
-          restored_matches, current_cpu, waiter_cpu, helper_cpu, observer_cpu,
-          required_roles, roles_allowed, passed);
+          restored_matches, current_cpu, waiter_cpu, helper_cpu, consumer_cpu,
+          observer_cpu, required_roles, roles_allowed, consumer_affinity_pass,
+          passed);
   return passed;
 }
 
@@ -2234,6 +2349,8 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
   unsigned long long isolated_mask = 0;
   int waiter_cpu = atomic_load_explicit(&route_waiter_core,
                                         memory_order_acquire);
+  int consumer_cpu = atomic_load_explicit(&route_consumer_selected_cpu,
+                                          memory_order_acquire);
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
   int helper_cpu = __atomic_load_n(
       &rmg_diag_pi_selected_passive_helper_cpu, __ATOMIC_ACQUIRE);
@@ -2241,7 +2358,7 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
   int helper_cpu = RMG_DIAG_PASSIVE_COW_HELPER_CORE;
 #endif
   int affinity_pass = rmg_diag_pi_pre_cmp_affinity_gate(
-      waiter_cpu, helper_cpu, &allowed_mask);
+      waiter_cpu, helper_cpu, consumer_cpu, &allowed_mask);
   int core_ctl_errno = rmg_diag_pi_pre_cmp_read_core_ctl(
       &online_mask, &isolated_mask);
   unsigned long long available_mask = online_mask & ~isolated_mask;
@@ -2253,23 +2370,42 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
   int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2 ||
                     waiter_cpu == CORE) &&
                    helper_cpu >= 4 && helper_cpu <= 6 &&
+                   consumer_cpu >= 0 && consumer_cpu < 64 &&
+                   consumer_cpu < CPU_SETSIZE &&
                    waiter_cpu != helper_cpu &&
-                   helper_cpu != RMG_DIAG_COW_OBSERVER_CPU;
+                   waiter_cpu != consumer_cpu &&
+                   helper_cpu != consumer_cpu &&
+                   helper_cpu != RMG_DIAG_COW_OBSERVER_CPU &&
+                   consumer_cpu != RMG_DIAG_COW_OBSERVER_CPU;
 #else
   /* Dynamic waiter placement has the same CORE fallback in fixed-helper mode. */
   int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2 ||
                     waiter_cpu == CORE) &&
                    helper_cpu == RMG_DIAG_PASSIVE_COW_HELPER_CORE &&
-                   waiter_cpu != helper_cpu;
+                   consumer_cpu >= 0 && consumer_cpu < 64 &&
+                   consumer_cpu < CPU_SETSIZE &&
+                   waiter_cpu != helper_cpu &&
+                   waiter_cpu != consumer_cpu &&
+                   helper_cpu != consumer_cpu;
 #endif
   unsigned long long required_roles =
-      role_match ? (1ULL << waiter_cpu) | (1ULL << helper_cpu) : 0;
+      role_match ? (1ULL << waiter_cpu) | (1ULL << helper_cpu) |
+                       (1ULL << consumer_cpu)
+                 : 0;
   int core_ctl_match = core_ctl_errno == 0 && role_match &&
       (available_mask & required_roles) == required_roles;
 #else
-  int role_match = waiter_cpu == 5 && helper_cpu == 6;
+  int role_match = waiter_cpu == 5 && helper_cpu == 6 &&
+                   consumer_cpu >= 0 && consumer_cpu < 64 &&
+                   consumer_cpu < CPU_SETSIZE &&
+                   waiter_cpu != consumer_cpu && helper_cpu != consumer_cpu;
+  unsigned long long required_roles = role_match
+      ? (1ULL << waiter_cpu) | (1ULL << helper_cpu) |
+            (1ULL << consumer_cpu)
+      : 0;
   int core_ctl_match = core_ctl_errno == 0 && online_mask == 0xffULL &&
-      isolated_mask == 0x90ULL && available_mask == 0x6fULL;
+      isolated_mask == 0x90ULL && available_mask == 0x6fULL &&
+      (available_mask & required_roles) == required_roles;
 #endif
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER
   int affinity_mask_match = 1;
@@ -2282,38 +2418,39 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
   if (passed) {
     pr_info("RMG_PI_PRE_CMP_GATE decision=pass allowed=%016llx "
             "affinity_pass=%d affinity_mask_match=%d "
-            "waiter_cpu=%d helper_cpu=%d current_cpu=%d core_ctl_errno=0 "
+            "waiter_cpu=%d helper_cpu=%d consumer_cpu=%d "
+            "current_cpu=%d core_ctl_errno=0 "
             "online=%016llx isolated=%016llx available=%016llx "
             "dynamic_roles=%d\n",
             allowed_mask, affinity_pass, affinity_mask_match, waiter_cpu,
-            helper_cpu, current_cpu, online_mask, isolated_mask,
+            helper_cpu, consumer_cpu, current_cpu, online_mask, isolated_mask,
             available_mask, RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER);
 #if RMG_DIAG_PI_STOP_BEFORE_CMP
-    char role_snapshot[176];
+    char role_snapshot[224];
     snprintf(role_snapshot, sizeof(role_snapshot),
              "affinity=%d,online=%016llx,isolated=%016llx,available=%016llx,"
-             "corectl_errno=%d,current_cpu=%d",
+             "corectl_errno=%d,current_cpu=%d,consumer_cpu=%d",
              affinity_pass, online_mask, isolated_mask, available_mask,
-             core_ctl_errno, current_cpu);
+             core_ctl_errno, current_cpu, consumer_cpu);
     rmg_diag_checkpoint_text("pi-pre-cmp-role-snapshot", waiter_cpu,
                              helper_cpu, role_snapshot);
 #endif
   } else {
     pr_warning("RMG_PI_PRE_CMP_GATE decision=skip allowed=%016llx "
                "affinity_pass=%d affinity_mask_match=%d "
-               "waiter_cpu=%d helper_cpu=%d "
+               "waiter_cpu=%d helper_cpu=%d consumer_cpu=%d "
                "role_match=%d current_cpu=%d core_ctl_errno=%d "
                "online=%016llx isolated=%016llx available=%016llx "
                "core_ctl_match=%d dynamic_roles=%d\n",
                allowed_mask, affinity_pass, affinity_mask_match, waiter_cpu,
-               helper_cpu, role_match, current_cpu, core_ctl_errno,
+               helper_cpu, consumer_cpu, role_match, current_cpu, core_ctl_errno,
                online_mask, isolated_mask, available_mask, core_ctl_match,
                RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER);
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
     char reason[192];
     snprintf(reason, sizeof(reason),
-             "affinity=%d,waiter=%d,helper=%d,corectl_errno=%d,online=%llx,isolated=%llx,available=%llx",
-             affinity_pass, waiter_cpu, helper_cpu, core_ctl_errno,
+             "affinity=%d,waiter=%d,helper=%d,consumer=%d,corectl_errno=%d,online=%llx,isolated=%llx,available=%llx",
+             affinity_pass, waiter_cpu, helper_cpu, consumer_cpu, core_ctl_errno,
              online_mask, isolated_mask, available_mask);
     rmg_diag_checkpoint_text("pi-pre-cmp-mask-gate-stop", allowed_mask,
                              online_mask, reason);
