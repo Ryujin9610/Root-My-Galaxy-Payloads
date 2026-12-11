@@ -13905,5 +13905,10 @@ but after route preparation core-control marked CPUs 6 and 7 isolated
 also narrowed to `0x3f`, so the gate rejected CPU6 and stopped with status
 42 before `CMP_REQUEUE_PI`. No canary scan or KernelSU load occurred; the
 phone remained on the same boot ID. This is a safe placement skip, not a
-negative trigger result. Run another CPU6 comparison only when the live
-pre-CMP mask reports CPU6 available. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
+negative trigger result. Four subsequent read-only watches found only
+brief, changing eligibility: one two-sample window at `available=0x5f`
+expired before launch recheck; one watch had a single `0xff` sample; and
+the latest 60-sample watch held at `0x6f`, with CPU4 isolated while CPU6
+remained available. No additional attempt was started. Run another CPU6
+comparison only when a fresh pre-CMP mask reports both CPU4 and CPU6
+available. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
