@@ -794,7 +794,8 @@ extern int rmg_diag_pi_selected_passive_helper_cpu;
        RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU != 5)) || \
      (RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER && \
       defined(RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU) && \
-      RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU >= 0) || \
+      RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU >= 0 && \
+      RMG_DIAG_PI_WAITER_FORCE_ROUTE_CPU != 5) || \
      !defined(RMG_DIAG_PASSIVE_COW_HELPER_CORE) || \
      (RMG_DIAG_PASSIVE_COW_HELPER_CORE != 4 && \
       RMG_DIAG_PASSIVE_COW_HELPER_CORE != 6) || \

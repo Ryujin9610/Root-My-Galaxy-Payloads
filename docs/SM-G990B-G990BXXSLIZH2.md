@@ -13849,3 +13849,30 @@ not evidence of root or a changed real fops table. The prior boot had
 reported `kernel_panic,bug` after a separate built-in CVE test flow; that
 reboot was not part of V50 and its cause is unconfirmed. See the [V50 run
 analysis](SM-G990B-G990BXXSLIZH2-V50-20261211.md).
+
+### V51 guarded waiter-CPU-5 diagnostic (2026-12-11)
+
+One V51 run forced waiter CPU 5 and retained the preferred helper CPU 4,
+with dynamic helper fallback enabled. At the pre-CMP gate, CPU 4 was
+isolated, so the selector chose helper CPU 6. The gate passed with waiter 5,
+helper 6, current CPU 5, and available mask `0x6f`; this did not match the
+intended CPU-5/CPU-4 comparison. `CMP_REQUEUE_PI` returned `EDEADLK`. The
+post-CMP owner nice change succeeded, and the waiter's effective priority
+changed from 20 to 21. The full canary scan found no changed chunks; real
+ashmem fops readbacks matched. The payload stopped at step 42, before CFI,
+physical read/write, or root continuation. KernelSU did not load, and the
+phone remained on the same boot ID. See the [V51 run analysis](SM-G990B-G990BXXSLIZH2-V51-20261211.md).
+
+### V52 guarded CPU-5/CPU-4 repeat (2026-12-11)
+
+V52 disabled helper fallback, making helper CPU 4 mandatory at the
+fail-closed pre-CMP gate. The completed retry passed with waiter CPU 5,
+helper CPU 4, current CPU 5, and available mask `0x7f`; CPU 7 alone was
+isolated in that snapshot. `CMP_REQUEUE_PI` again returned `EDEADLK`. The
+owner's post-CMP nice change succeeded (effective priority 20 to 21), and
+the waiter changed from 20 to 21 at scheduler poll 21. The full 16 MiB
+canary scan found no changed chunks, and the real ashmem fops pointer and
+all five slots matched. V52 therefore did not reproduce V50's single
+changed canary chunk under the intended CPU placement. It stopped at step
+42 before CFI, physical read/write, or root continuation; the phone remained
+on the same boot ID and KernelSU was not loaded. See the [V52 run analysis](SM-G990B-G990BXXSLIZH2-V52-20261211.md).
