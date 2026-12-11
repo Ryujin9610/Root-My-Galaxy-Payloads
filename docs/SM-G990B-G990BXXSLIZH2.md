@@ -14067,3 +14067,11 @@ bytes; SHA-256 `cc104b6f4f14f4eb56cbf857dbb47615340e8532a648c15212038883b2079db7
 It remains build-only and was not installed. The next phone candidate should
 stop before CFI, physical read/write, and root continuation. See the [V63/V64
 report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
+
+### V66 guarded build and Kernel-Check navigation correction (2026-12-12)
+
+V66 changes the strict diagnostic helper preference to CPU5 while keeping waiter6, consumer3, and observer0. It builds with the V65 consumer stop/join cleanup and guards CFI, physical read/write, root continuation, and KernelSU loading. The 188,728-byte AArch64 artifact SHA-256 is `20f4fd1af26f4b546a76dcae6e71b92524f79ceb53b0d59304a31a26d408e9a9`; RMG's app-private imported file matched it exactly.
+
+The first post-import UI action used the separate **CVE-2026-43499 Test** Kernel-Check card. The phone rebooted with `ro.boot.bootreason=kernel_panic,bug` and returned on the same firmware/kernel, with SELinux Enforcing and no KSU nodes. No new RMG install record was written and the staged payload remained the earlier V65 hash, so this is not a V66 payload result. The source and existing investigation docs confirm the Kernel-Check card is a separate probe that can reboot the phone. The correct payload path is Home → **Tap to install KernelSU** → exact SM-G990B / kernel 5.4.289 profile → Next → final Confirm.
+
+At this update, V66 was imported and the app was at that final confirmation; the actual V66 payload had not started. See the [V66 report](SM-G990B-G990BXXSLIZH2-V66-20261212.md).
