@@ -13883,3 +13883,27 @@ helper CPU 4 remained available in both. The first sampled waiter `R`-to-`D`
 interval was 6.106 ms in V50, versus 1.226 ms in V52 and 0.812 ms in V49.
 Only V50 showed a canary mutation. This makes the longer runnable-to-page-
 fault window a timing lead to investigate, not an established cause.
+
+### V53 CPU-5/helper-4 timing repeat (2026-12-11)
+
+V53 reused the guarded V52 payload and passed the CPU-5/helper-4 pre-CMP
+gate. `CMP_REQUEUE_PI` returned `EDEADLK`; the post-CMP owner nice change
+raised the owner's effective priority from 20 to 21, and the waiter's
+priority changed from 20 to 21 at poll 109. The 105 passive samples showed
+a first sampled `R`-to-`D` interval of 5.226 ms, close to V50's 6.106 ms,
+but the full 16 MiB canary scan found no changed chunks. The interval alone
+is therefore insufficient to explain V50's single mutation. The live
+mask also changed during V53 from available `0x3f` to `0x7f` at poll 109.
+See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
+
+### V54 forced-CPU-6 eligibility check (2026-12-11)
+
+V54 forced waiter CPU 6 while retaining helper CPU 4 and the fail-closed
+role gate. CPU6 was initially selectable and the route parent pinned to it,
+but after route preparation core-control marked CPUs 6 and 7 isolated
+(`online=0xff`, `isolated=0xc0`, `available=0x3f`). The route affinity had
+also narrowed to `0x3f`, so the gate rejected CPU6 and stopped with status
+42 before `CMP_REQUEUE_PI`. No canary scan or KernelSU load occurred; the
+phone remained on the same boot ID. This is a safe placement skip, not a
+negative trigger result. Run another CPU6 comparison only when the live
+pre-CMP mask reports CPU6 available. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
