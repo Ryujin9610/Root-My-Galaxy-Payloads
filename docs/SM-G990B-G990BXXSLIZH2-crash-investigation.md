@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
-## Latest status (2026-12-11; V57 run)
+## Latest status (2026-12-11; V57 run and V58 offline control build)
 
 V57 fixed the route-role reset ordering and reached the PI trigger on the
 phone. Its single `FUTEX_CMP_REQUEUE_PI` call returned `-1/EDEADLK`; because
@@ -16,6 +16,12 @@ Enforcing and no KernelSU device/proc/module entries. CFI, physical read/write,
 root continuation, and KernelSU loading were not reached. Do not repeat the
 same EDEADLK-to-readiness route on the phone; continue with offline source
 review of the PI waiter timeout/cleanup path first.
+
+That review found the V57 abort check was too late to suppress its configured
+post-CMP owner `setpriority()` call. V58 disables both owner nice changes and
+enables the EDEADLK abort. It is build-only: the waiter still enters the
+8-second PI-futex timeout/cleanup path, so it is not cleared for a phone run.
+See the [V58 source review and build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
 
 ### Earlier status: V33 collector control (2026-12-10)
 

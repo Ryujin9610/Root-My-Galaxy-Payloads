@@ -13974,4 +13974,6 @@ One on-device attempt reached `FUTEX_CMP_REQUEUE_PI`, which returned
 `EDEADLK`; the readiness route continued and the phone kernel panicked in
 `rt_mutex_adjust_prio_chain()` via `sched_setattr()`. No CFI, physical
 read/write, root continuation, or KernelSU stage was reached. Do not repeat
-that route on the phone. See the [V57 run report](SM-G990B-G990BXXSLIZH2-V57-20261211.md).
+that route on the phone. The V58 follow-up disables both owner nice calls and
+enables the EDEADLK abort, but remains build-only because timeout cleanup still
+uses the kernel PI path. See the [V57 run report](SM-G990B-G990BXXSLIZH2-V57-20261211.md) and [V58 control build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
