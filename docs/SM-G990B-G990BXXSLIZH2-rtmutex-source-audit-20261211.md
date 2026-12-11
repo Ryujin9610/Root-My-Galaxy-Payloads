@@ -24,6 +24,39 @@ delta archive contains no replacement for `kernel/locking/rtmutex.c`,
 `kernel/locking/rtmutex_common.h`, `include/linux/rtmutex.h`, or
 `kernel/futex.c`, so these PI and futex paths come from the supplied baseline.
 
+## Exact firmware binary confirms the old cleanup
+
+The symbolized ELF reconstructed from the exact LIZH2 kernel image contains
+`remove_waiter()` at 0xffffffc01038335c. Its disassembly confirms that the
+running firmware uses the same wrong-task cleanup as the supplied source:
+
+- `mrs x20, sp_el0` obtains current.
+- The function derives the PI lock address from x20, then locks it.
+- `str xzr, [x20, #2304]` clears `current->pi_blocked_on`.
+- Its later call to `rt_mutex_adjust_prio_chain()` passes x20 as the task
+  argument.
+
+The proxy waiter is passed separately in x23; no `waiter->task` is loaded for
+the dequeue, blocked-on clear, or chain-walk task. This establishes that the
+exact firmware image, not just the source archive, contains the pre-fix
+implementation.
+
+This matches upstream commit 3bfdc63936dd. Android common carries the same fix
+in its [backport 74b647b4](https://android.googlesource.com/kernel/common/+/74b647b4ebe32249d96e79609aa152b85a07039b), which changes `remove_waiter()` to hold
+`waiter->task->pi_lock`, clear `waiter->task->pi_blocked_on`, and pass `waiter->task`
+to the priority-chain walk. The Linux CVE record assigns this defect
+[CVE-2026-43499](https://www.cve.org/CVERecord?id=CVE-2026-43499) and describes
+the dangling pi_blocked_on state in proxy-lock rollback.
+
+This upgrades the stale-PI explanation from a source-only possibility to a
+confirmed vulnerable cleanup implementation in the target firmware. V57's
+caller TID and proxy-waiter TID differ, which is the context in which the old
+code operates on the wrong task. The V57 dump still does not expose the
+affected mutex's memory, so it cannot prove that this mismatch directly wrote
+the invalid cached leftmost value 0x2b3; it is a strong source and binary
+match for the failure path, not a byte-for-byte reconstruction of the
+corruption.
+
 ## Exact faulting access
 
 V57's last-kmsg records:
@@ -100,11 +133,13 @@ panic in that cleaned-up route. They do not test the stale/error state from
 V57. The positive-route results are recorded in the [V61 report](SM-G990B-G990BXXSLIZH2-V61-20261211.md)
 and [V62 report](SM-G990B-G990BXXSLIZH2-V62-20261211.md).
 
-Do not rerun V57's EDEADLK-to-readiness sequence. If a future live control is
-needed, it should abort on EDEADLK, disable owner nice changes and all
-readiness scheduler calls, stop after the single CMP operation, and retain the
-one-attempt and no-root/no-CFI limits. That would test the abort boundary, not
-prove the source-level cleanup suspect.
+Do not rerun V57's EDEADLK-to-readiness sequence or another owner-chain
+EDEADLK cycle. The exact firmware binary confirms the defective cleanup, and a
+user-space diagnostic cannot repair it. The V58 abort build remains offline;
+the positive-requeue V61/V62 controls do not exercise this error cleanup.
+Further work should stay on read-only payload/source analysis unless a patched
+vendor kernel becomes available. Do not flash a kernel or system partition on
+this device.
 
 ## Local evidence
 

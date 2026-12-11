@@ -27,6 +27,19 @@ successful requeue would also leave the later timeout-cleanup path possible.
 V58 remains build-only after the V57 panic.
 See the [V58 source review and build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
 
+The later source audit compared the exact firmware image as well as the
+baseline source. In the image's `remove_waiter()` function, disassembly shows
+`current->pi_lock` being acquired, `current->pi_blocked_on` being cleared, and
+current passed to `rt_mutex_adjust_prio_chain()`. The proxy waiter is a
+different task. This is the unfixed behavior addressed by upstream commit
+3bfdc63936dd; Android common carries the correction in
+[backport 74b647b4](https://android.googlesource.com/kernel/common/+/74b647b4ebe32249d96e79609aa152b85a07039b). The issue is tracked as
+[CVE-2026-43499](https://www.cve.org/CVERecord?id=CVE-2026-43499).
+The exact bad task selection is now confirmed in the firmware binary; the
+available panic dump still cannot prove that it directly produced the invalid
+waiter-tree pointer. Do not run another owner-chain EDEADLK cycle. See the
+[firmware disassembly and source audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
+
 V59 arms the readiness abort before CMP, then has the owner release
 `f_pi_target` before waiting on `f_pi_chain` if CMP reports a positive count.
 With a successful target unlock before the timeout, the requeued waiter can
@@ -1674,7 +1687,7 @@ Readiness setup had separately completed its COW preparation, but the passive ob
 
 The phone recovered normally on the same firmware/kernel, remained ADB shell UID 2000, and had no /dev/ksu or /dev/ksud. V19 had CFI, physical read/write, root continuation, and partition writes disabled. The filtered excerpt is [kernel-panic-excerpt.txt](../build/pi-futex-cmp-timing-trace-v19-dynamic-waiter-helper-delay75-20261207/run-20261207-v19/kernel-panic-excerpt.txt); the original [bugreport ZIP](../build/pi-futex-cmp-timing-trace-v19-dynamic-waiter-helper-delay75-20261207/run-20261207-v19/bugreport-after-reboot.zip) and [durable payload log](../build/pi-futex-cmp-timing-trace-v19-dynamic-waiter-helper-delay75-20261207/run-20261207-v19/rmg-pipe-oracle-checkpoint.log) remain in the local run directory.
 
-The offline source audit narrows the route into the failing cleanup path. The Samsung 5.4.289 base source (unchanged for these files by the LIZH2 overlay) sets the target FUTEX_WAITERS bit during futex_requeue() preflight, before rt_mutex_start_proxy_lock() can reject the cycle. On EDEADLK, futex_requeue() clears this->pi_state and breaks before requeue_futex(), so the post-CMP target word does not prove that the waiter moved. In the owner's unbounded FUTEX_LOCK_PI path, either a negative __rt_mutex_start_proxy_lock() result or a later failed rt_mutex_wait_proxy_lock() can enter cleanup_proxy_lock() and remove_waiter(), which can walk the PI chain. That is the closest fit to the kernel stack; the owner syscall return is missing, so its exact cleanup trigger and the first inconsistent metadata transition remain unconfirmed.
+The offline source audit narrows the route into the failing cleanup path. The Samsung 5.4.289 base source (unchanged for these files by the LIZH2 overlay) sets the target FUTEX_WAITERS bit during futex_requeue() preflight, before rt_mutex_start_proxy_lock() can reject the cycle. On EDEADLK, futex_requeue() clears this->pi_state and breaks before requeue_futex(), so the post-CMP target word does not prove that the waiter moved. In the owner's unbounded FUTEX_LOCK_PI path, either a negative __rt_mutex_start_proxy_lock() result or a later failed rt_mutex_wait_proxy_lock() can enter cleanup_proxy_lock() and `remove_waiter()`, which can walk the PI chain. That is the closest fit to the kernel stack; the owner syscall return is missing, so its exact cleanup trigger and the first inconsistent metadata transition remain unconfirmed.
 
 After CMP_REQUEUE_PI returned EDEADLK, the payload also sent SIGUSR1 to the waiter and ran the readiness route in its signal handler. This overlapped with the unresolved PI cycle, but the panic occurred in the separate owner TID and the evidence does not establish the signal as its cause. Do not repeat this route on the phone. No device retry was made; the later logging-only change and build are described below. The updated [V19 run summary](../build/pi-futex-cmp-timing-trace-v19-dynamic-waiter-helper-delay75-20261207/run-20261207-v19/run-summary.md) contains the detailed source-path reasoning.
 
