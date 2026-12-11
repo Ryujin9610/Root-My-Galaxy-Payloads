@@ -124,13 +124,27 @@ The module is already resident on the current boot, so repeating the loader now
 would not repeat its init-time registration call. The complete result and
 artifact hashes are in the [V36 report](SM-G990B-G990BXXSLIZH2-V36-20261210.md).
 
-A separate `/proc/ksu` fallback candidate is documented in the crash
-investigation. Its purpose is narrow: try `/proc/ksu` if `misc_register()`
-fails. It cannot help if the exploit never reaches KernelSU, the module fails
-earlier in initialization, or the wrong `ksud` is staged. It has not been
-loaded on the phone. V36 captured the primary path's `EEXIST` failure; the
-fallback remains an untested option after investigating the registration
-collision.
+A separate exact-target `/proc/ksu` fallback pair is also available. Its
+module calls `proc_create("ksu", 0666, NULL, &anon_ksu_fops)` if
+`misc_register()` fails, and its matching `ksud` tries `/proc/ksu` after
+`/dev/ksu`. The standalone candidate module has the target
+`5.4.289-qgki-32192773-abG990BXXSLIZH2` vermagic. Its SHA-256
+is `e42b03a7403741a586c66efb3a4a25c0e63852ad911ba54afb7778425c158fd3`; the
+matching service SHA-256 is
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`.
+
+The 2026-11-23 historical run staged that exact candidate service and observed
+`kernelsu` in the module list, but had neither `/dev/ksu` nor `/proc/ksu` and
+reported an unavailable driver FD. Its retained logs do not show whether
+`misc_register()` failed, whether the proc fallback was attempted, or whether
+the embedded module bytes matched the standalone candidate. Therefore the
+candidate has been exercised on-device, but its fallback registration and
+control path remain unverified. V36 later captured `-17` (`EEXIST`) from the
+primary module's `/dev/ksu` registration. That makes the fallback a concrete
+candidate for a future controlled check, but does not establish that it fixes
+the failure. The next useful evidence would be the candidate pair's kernel
+registration messages and a timestamped sample of `/sys/class/misc/ksu`,
+`/proc/misc`, `/dev/ksu`, and `/proc/ksu` around late-load on one clean boot.
 
 ## Earlier diagnostic checkpoints
 
