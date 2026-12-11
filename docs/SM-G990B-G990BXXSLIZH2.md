@@ -14015,9 +14015,12 @@ This establishes that the post-cleanup no-change scheduler call completed;
 it does not reproduce or explain V57's EDEADLK-to-scheduler panic path. V57's
 checkpoint shows its waiter still in `rt_mutex_wait_proxy_lock` after EDEADLK,
 then an owner nice change and a readiness-monitor scheduler call with
-`UCLAMP_NICE_STEP=1`. V61 instead called the same helper after the waiter and
-owner completed PI cleanup, with both nice changes disabled. The next
-controlled comparison is a nice +1 only after V61 cleanup, without restoring
-the EDEADLK-to-readiness path. See the [V60 correction and mask
-watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md) and [V61
-report](SM-G990B-G990BXXSLIZH2-V61-20261211.md).
+`UCLAMP_NICE_STEP=1`. V61 called the helper after PI cleanup with both nice
+changes disabled. V62 then applied a nice +1 only after the same cleanup, with
+both owner nice changes disabled and without restoring the EDEADLK-to-readiness
+path. That call returned 0 and the nice value changed from 0 to 1 without a
+panic or reboot. This narrows the failure to the earlier PI state/timing path;
+it does not identify the V57 null dereference. The next step is a read-only
+audit of `rt_mutex_adjust_prio_chain()` against V57's captured task state and
+scheduler call sequence. See the [V60 correction and mask
+watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md), [V61 report](SM-G990B-G990BXXSLIZH2-V61-20261211.md), and [V62 report](SM-G990B-G990BXXSLIZH2-V62-20261211.md).

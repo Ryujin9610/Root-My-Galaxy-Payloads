@@ -24,6 +24,10 @@
 #define RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE 0
 #endif
 
+#ifndef RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE_ALLOW_NICE_STEP
+#define RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE_ALLOW_NICE_STEP 0
+#endif
+
 #if RMG_DIAG_PI_STOP_BEFORE_CMP && \
     (!defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
      !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
@@ -97,8 +101,19 @@
      !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
      RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
      (defined(RMG_DIAG_UCLAMP_NICE_STEP) && \
-      RMG_DIAG_UCLAMP_NICE_STEP))
-#error "post-cleanup scheduler probe requires one durable stop-after-CMP route and no nice change"
+      RMG_DIAG_UCLAMP_NICE_STEP && \
+      !RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE_ALLOW_NICE_STEP))
+#error "post-cleanup scheduler probe requires one durable stop-after-CMP route; nice step needs explicit opt-in"
+#endif
+
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE_ALLOW_NICE_STEP && \
+    (!RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE || \
+     !defined(RMG_DIAG_UCLAMP_NICE_STEP) || \
+     !RMG_DIAG_UCLAMP_NICE_STEP || \
+     !defined(RMG_DIAG_PI_OWNER_NICE1) || RMG_DIAG_PI_OWNER_NICE1 || \
+     !defined(RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP) || \
+     RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP)
+#error "nice-step opt-in requires the post-cleanup probe and disabled owner nice changes"
 #endif
 
 #if RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK && \
