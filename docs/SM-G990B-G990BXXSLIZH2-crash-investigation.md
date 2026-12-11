@@ -19,8 +19,12 @@ review of the PI waiter timeout/cleanup path first.
 
 That review found the V57 abort check was too late to suppress its configured
 post-CMP owner `setpriority()` call. V58 disables both owner nice changes and
-enables the EDEADLK abort. It is build-only: the waiter still enters the
-8-second PI-futex timeout/cleanup path, so it is not cleared for a phone run.
+enables the EDEADLK abort. For the observed EDEADLK result, the kernel leaves
+the waiter on the source futex, so its later timeout bypasses
+`rt_mutex_wait_proxy_lock()` and `rt_mutex_cleanup_proxy_lock()`. The CMP
+syscall still runs `rt_mutex_start_proxy_lock()` and its PI chain walk; a
+successful requeue would also leave the later timeout-cleanup path possible.
+V58 remains build-only after the V57 panic.
 See the [V58 source review and build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
 
 ### Earlier status: V33 collector control (2026-12-10)
