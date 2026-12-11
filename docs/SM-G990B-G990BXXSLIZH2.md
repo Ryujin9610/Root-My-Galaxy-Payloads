@@ -13960,3 +13960,14 @@ this run does not test the trigger. The phone stayed on the same boot ID with
 shell UID 2000, SELinux Enforcing, and no `/dev/ksu`. The next code change is
 to reset state first, then select the tuple before starting route workers;
 retain the consumer-affinity and live-mask checks. See the [V56 run report](SM-G990B-G990BXXSLIZH2-V56-20261211.md).
+
+### V57 route-role reset ordering fix (2026-12-11)
+
+V57 moves `reset_main_route_state()` to the route boundary before dynamic
+waiter/helper/consumer selection and removes the later reset from
+`run_main_route_threads()`. This preserves the selected consumer role when
+the worker starts; the fail-closed affinity and live core_ctl checks remain
+active. The ARM64 build succeeded with the one-attempt limit and CFI,
+physical read/write, and root continuation disabled. SHA-256 is
+`ccc1e3ce5bb47d64bcded19d4e6451d516cd84a9078ffeeaa9e99449b1c7979d`.
+V57 has not been installed or run on the phone. See the [V57 build note](SM-G990B-G990BXXSLIZH2-V57-20261211.md).
