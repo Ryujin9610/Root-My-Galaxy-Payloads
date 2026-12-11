@@ -2857,7 +2857,8 @@ static int rmg_diag_cow_affinity_preflight(void);
 #endif
 
 void run_main_route_threads(void) {
-  reset_main_route_state();
+  /* run_exploit() resets route state before pre-CMP CPU role selection.
+   * Keep that reset ahead of the selector so this function cannot erase roles. */
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
   rmg_diag_pi_timing_reset();
 #endif
@@ -3939,6 +3940,10 @@ int run_exploit(int argc, char **argv) {
     RMG_DIAG_PI_AFFINITY_CONTEXT_TRACE
   rmg_diag_pi_log_boundary_context("after-route-craft");
 #endif
+
+  /* Clear route-local state before the dynamic selector stores its tuple.
+   * run_main_route_threads() starts the workers without resetting it again. */
+  reset_main_route_state();
 
 #if RMG_DIAG_PI_WAITER_PIN_EXACT
   /* Page preparation can change this thread's effective affinity. Select
