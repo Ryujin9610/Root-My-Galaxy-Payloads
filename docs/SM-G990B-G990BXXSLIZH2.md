@@ -13988,4 +13988,36 @@ code 255 at the exploit stage because V59 intentionally returns without root. Th
 kept the same boot ID and remained shell UID 2000 with SELinux Enforcing and no
 KernelSU nodes. This validates the bounded PI requeue/unlock/cleanup path, not
 root acquisition. Full configuration, hashes, and local raw evidence are in
-the [V59 run report](SM-G990B-G990BXXSLIZH2-V59-20261211.md).
+the [V59 run report](SM-G990B-G990BXXSLIZH2-V59-20261211.md). Its passing
+route tuple was waiter 5, helper 6, consumer 3, observer 0 (`required=0x69`)
+under `available=0x6f`.
+
+### V60–V61 post-cleanup scheduler probe (2026-12-11)
+
+V60 added a same-value uclamp `sched_setattr` probe after PI cleanup, but its
+one-attempt run selected waiter 5, helper 4, consumer 6, observer 0. Core_ctl
+isolated CPU4 before the final pre-CMP check (`available=0x6f`), so the
+fail-closed gate skipped `CMP_REQUEUE_PI`; this run did not reach the scheduler
+probe. A subsequent five-minute watch produced 59 stable `0x6f` samples. An
+initial `ready=0` watch summary incorrectly required three big CPUs; checking
+the mask against V59's actual tuple shows that CPUs 5 and 6 plus consumer 3
+and observer 0 were available (`required=0x69`).
+
+V61 adjusted the role preferences and completed the intended bounded route on
+one attempt. At launch its mask was `online=0xff`, `isolated=0xc0`,
+`available=0x3f`; the dynamic selector chose waiter 5, helper 4, consumer 3,
+observer 0 (`required=0x39`) and the final gate passed. CMP returned 1;
+waiter and owner PI cleanup completed; then the same-value `sched_setattr`
+returned 0 with nice and uclamp unchanged. The phone kept the same boot ID,
+remained shell UID 2000 with SELinux Enforcing, and had no KernelSU nodes. RMG
+Next's code 255 is the expected diagnostic stop before root continuation.
+This establishes that the post-cleanup no-change scheduler call completed;
+it does not reproduce or explain V57's EDEADLK-to-scheduler panic path. V57's
+checkpoint shows its waiter still in `rt_mutex_wait_proxy_lock` after EDEADLK,
+then an owner nice change and a readiness-monitor scheduler call with
+`UCLAMP_NICE_STEP=1`. V61 instead called the same helper after the waiter and
+owner completed PI cleanup, with both nice changes disabled. The next
+controlled comparison is a nice +1 only after V61 cleanup, without restoring
+the EDEADLK-to-readiness path. See the [V60 correction and mask
+watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md) and [V61
+report](SM-G990B-G990BXXSLIZH2-V61-20261211.md).

@@ -20,6 +20,10 @@
 #define RMG_DIAG_PI_RELEASE_TARGET_ON_STOP 0
 #endif
 
+#ifndef RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+#define RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE 0
+#endif
+
 #if RMG_DIAG_PI_STOP_BEFORE_CMP && \
     (!defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
      !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
@@ -77,6 +81,24 @@
      !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
      RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1)
 #error "target-release control requires one durable, no-nice PI-probe stop build"
+#endif
+
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE && \
+    (!RMG_DIAG_PI_STOP_AFTER_CMP || \
+     !RMG_DIAG_PI_RELEASE_TARGET_ON_STOP || \
+     !defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
+     !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
+     !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_PI_FUTEX_CALL_TRACE) || \
+     !RMG_DIAG_PI_FUTEX_CALL_TRACE || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
+     (defined(RMG_DIAG_UCLAMP_NICE_STEP) && \
+      RMG_DIAG_UCLAMP_NICE_STEP))
+#error "post-cleanup scheduler probe requires one durable stop-after-CMP route and no nice change"
 #endif
 
 #if RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK && \
@@ -142,6 +164,11 @@ atomic_int owner_chain_done;
 static atomic_int rmg_diag_pi_target_lock_acquired;
 static atomic_int rmg_diag_pi_target_release_needed;
 static atomic_int rmg_diag_pi_release_decision_ready;
+#endif
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+/* 0=pending, 1=PI cleanup complete and probe may run, 2=probe ineligible. */
+static atomic_int rmg_diag_pi_post_cleanup_probe_state;
+static atomic_int rmg_diag_pi_post_cleanup_probe_release;
 #endif
 #if RMG_DIAG_PI_OWNER_NICE1
 static atomic_int rmg_diag_pi_owner_nice_ready;
@@ -1587,7 +1614,14 @@ void *waiter_thread(void *arg __attribute__((unused))) {
                                     atomic_load(&route_waiter_core),
                                     atomic_load(&route_waiter_pin_errno));
 #endif
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  errno = 0;
+  long waiter_futex_ret =
+      futex_op(&f_wait, FUTEX_WAIT_REQUEUE_PI, 0, &timeout, &f_pi_target, 0);
+  int waiter_futex_errno = waiter_futex_ret < 0 ? errno : 0;
+#else
   futex_op(&f_wait, FUTEX_WAIT_REQUEUE_PI, 0, &timeout, &f_pi_target, 0);
+#endif
   atomic_store(&waiter_futex_returned, 1);
 
   int pre_cmp_abort = 0;
@@ -1624,12 +1658,99 @@ void *waiter_thread(void *arg __attribute__((unused))) {
     else
       do_pselect_fake_lock_route();
   }
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  int post_cleanup_target_unlock_ok = 0;
+  int target_release_needed = atomic_load_explicit(
+      &rmg_diag_pi_target_release_needed, memory_order_acquire);
+  if (waiter_futex_ret == 0 && target_release_needed) {
+    errno = 0;
+    long target_unlock_ret =
+        futex_op(&f_pi_target, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+    int target_unlock_errno = target_unlock_ret < 0 ? errno : 0;
+    post_cleanup_target_unlock_ok =
+        target_unlock_ret == 0 && target_unlock_errno == 0;
+    pr_info("RMG_PI_POST_CLEANUP_TARGET_UNLOCK tid=%d wait=%ld/%d "
+            "release_needed=%d ret=%ld errno=%d pass=%d\n",
+            tid, waiter_futex_ret, waiter_futex_errno, target_release_needed,
+            target_unlock_ret, target_unlock_errno,
+            post_cleanup_target_unlock_ok);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    char target_unlock_detail[144];
+    snprintf(target_unlock_detail, sizeof(target_unlock_detail),
+             "wait=%ld/%d,release_needed=%d,ret=%ld,errno=%d,pass=%d",
+             waiter_futex_ret, waiter_futex_errno, target_release_needed,
+             target_unlock_ret, target_unlock_errno,
+             post_cleanup_target_unlock_ok);
+    rmg_diag_checkpoint_text("pi-post-cleanup-target-unlock", tid,
+                             (unsigned long long)target_unlock_ret,
+                             target_unlock_detail);
+#endif
+  } else {
+    pr_info("RMG_PI_POST_CLEANUP_TARGET_UNLOCK tid=%d wait=%ld/%d "
+            "release_needed=%d ret=skipped pass=0\n",
+            tid, waiter_futex_ret, waiter_futex_errno,
+            target_release_needed);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint_text(
+        "pi-post-cleanup-target-unlock-skipped", tid,
+        (unsigned long long)waiter_futex_ret,
+        "positive_requeue_success_required=1");
+#endif
+  }
+#endif
   atomic_store(&route_done, 1);
 
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  errno = 0;
+  long chain_unlock_ret =
+      futex_op(&f_pi_chain, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+  int chain_unlock_errno = chain_unlock_ret < 0 ? errno : 0;
+#else
   futex_op(&f_pi_chain, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+#endif
   while (!atomic_load(&owner_chain_done)) {
     usleep(1000);
   }
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  int post_cleanup_probe_ready =
+      waiter_futex_ret == 0 && target_release_needed &&
+      post_cleanup_target_unlock_ok && chain_unlock_ret == 0 &&
+      chain_unlock_errno == 0 &&
+      atomic_load_explicit(&owner_chain_done, memory_order_acquire);
+  if (post_cleanup_probe_ready) {
+    pr_info("RMG_PI_POST_CLEANUP_SCHED_PROBE_READY tid=%d wait=%ld/%d "
+            "target_unlock=1 chain_unlock=%ld/%d owner_chain_done=1\n",
+            tid, waiter_futex_ret, waiter_futex_errno, chain_unlock_ret,
+            chain_unlock_errno);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint_text(
+        "pi-post-cleanup-sched-probe-ready", tid,
+        (unsigned long long)waiter_futex_ret,
+        "target_unlock_ret=0,chain_unlock_ret=0,owner_chain_done=1");
+#endif
+    atomic_store_explicit(&rmg_diag_pi_post_cleanup_probe_state, 1,
+                          memory_order_release);
+    while (!atomic_load_explicit(&rmg_diag_pi_post_cleanup_probe_release,
+                                 memory_order_acquire))
+      usleep(1000);
+  } else {
+    pr_info("RMG_PI_POST_CLEANUP_SCHED_PROBE_READY tid=%d pass=0 "
+            "wait=%ld/%d target_unlock=%d chain_unlock=%ld/%d "
+            "owner_chain_done=%d\n",
+            tid, waiter_futex_ret, waiter_futex_errno,
+            post_cleanup_target_unlock_ok, chain_unlock_ret,
+            chain_unlock_errno,
+            atomic_load_explicit(&owner_chain_done, memory_order_acquire));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint_text(
+        "pi-post-cleanup-sched-probe-ineligible", tid,
+        (unsigned long long)waiter_futex_ret,
+        "cleanup_preconditions_failed=1");
+#endif
+    atomic_store_explicit(&rmg_diag_pi_post_cleanup_probe_state, 2,
+                          memory_order_release);
+  }
+#endif
   return NULL;
 }
 
@@ -2137,6 +2258,10 @@ void reset_main_route_state(void) {
   atomic_store(&rmg_diag_pi_target_lock_acquired, 0);
   atomic_store(&rmg_diag_pi_target_release_needed, 0);
   atomic_store(&rmg_diag_pi_release_decision_ready, 0);
+#endif
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  atomic_store(&rmg_diag_pi_post_cleanup_probe_state, 0);
+  atomic_store(&rmg_diag_pi_post_cleanup_probe_release, 0);
 #endif
 #if RMG_DIAG_PI_OWNER_NICE1
   atomic_store(&rmg_diag_pi_owner_nice_ready, 0);
@@ -3354,6 +3479,61 @@ void run_main_route_threads(void) {
     }
     usleep(10000);
   }
+
+#if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  int post_cleanup_probe_state = 0;
+  for (int i = 0; i < 10000; i++) {
+    post_cleanup_probe_state = atomic_load_explicit(
+        &rmg_diag_pi_post_cleanup_probe_state, memory_order_acquire);
+    if (post_cleanup_probe_state != 0)
+      break;
+    usleep(1000);
+  }
+  if (post_cleanup_probe_state == 1) {
+    int target_tid = atomic_load_explicit(&waiter_tid, memory_order_acquire);
+    struct sched_uclamp_call_trace sched_trace;
+    memset(&sched_trace, 0, sizeof(sched_trace));
+    errno = 0;
+    long probe_ret =
+        sched_setattr_tid_uclamp_nochange(target_tid, &sched_trace);
+    int probe_errno = probe_ret < 0 ? errno : 0;
+    pr_info("RMG_PI_POST_CLEANUP_SCHED_PROBE tid=%d ret=%ld errno=%d "
+            "get=%ld/%d set_attempted=%d set=%ld/%d post_get=%ld/%d "
+            "nice=%d->%d uclamp=%u/%u post=%u/%u\n",
+            target_tid, probe_ret, probe_errno, sched_trace.get_ret,
+            sched_trace.get_errno, sched_trace.set_attempted,
+            sched_trace.set_ret, sched_trace.set_errno,
+            sched_trace.post_get_ret, sched_trace.post_get_errno,
+            sched_trace.sched_nice, sched_trace.sched_nice_after,
+            sched_trace.sched_util_min, sched_trace.sched_util_max,
+            sched_trace.post_sched_util_min,
+            sched_trace.post_sched_util_max);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    char sched_detail[192];
+    snprintf(sched_detail, sizeof(sched_detail),
+             "get=%ld/%d,set_attempted=%d,set=%ld/%d,post_get=%ld/%d,"
+             "nice=%d->%d,uclamp=%u/%u,post=%u/%u",
+             sched_trace.get_ret, sched_trace.get_errno,
+             sched_trace.set_attempted, sched_trace.set_ret,
+             sched_trace.set_errno, sched_trace.post_get_ret,
+             sched_trace.post_get_errno, sched_trace.sched_nice,
+             sched_trace.sched_nice_after, sched_trace.sched_util_min,
+             sched_trace.sched_util_max, sched_trace.post_sched_util_min,
+             sched_trace.post_sched_util_max);
+    rmg_diag_checkpoint_text("pi-post-cleanup-sched-probe", target_tid,
+                             (unsigned long long)probe_ret, sched_detail);
+#endif
+  } else {
+    pr_warning("RMG_PI_POST_CLEANUP_SCHED_PROBE skipped state=%d\n",
+               post_cleanup_probe_state);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("pi-post-cleanup-sched-probe-skipped",
+                        post_cleanup_probe_state, 0);
+#endif
+  }
+  atomic_store_explicit(&rmg_diag_pi_post_cleanup_probe_release, 1,
+                        memory_order_release);
+#endif
 
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
   rmg_diag_pi_timing_log();
