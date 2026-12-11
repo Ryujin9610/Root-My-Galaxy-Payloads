@@ -13938,7 +13938,12 @@ not reached. The phone stayed on the same boot ID; shell UID remained 2000,
 SELinux was Enforcing, and KernelSU nodes were absent. This is a safe
 placement skip, not a negative trigger result. A five-minute read-only watch
 then sampled the masks 30 times; every sample was online=0xff,
-isolated=0x90, available=0x6f, so none had CPU4, CPU5, and CPU6 all
-available. Wait for a fresh mask that includes 0x70, and retain the in-run
-consumer affinity check. See the [V55 run report](SM-G990B-G990BXXSLIZH2-V55-20261211.md)
-and [local evidence summary](../build/pi-trigger-owner-nice1-after-cmp-cpu6-helper4-consumer-gate-v55-20261211/run-summary.md).
+isolated=0x90, available=0x6f, so none admitted the fixed route tuple
+(waiter CPU6, helper CPU4, route consumer CPU7; required mask `0xd0`). A
+source audit found that V55's `RMG_DIAG_COW_CONSUMER_CPU=5` flag did not set
+`RMG_DIAG_CONSUMER_CORE`; the route consumer defaults to CPU7 and its thread
+was not created during the run. The consumer placement trace remains
+unexercised. V56 adds joint live selection of distinct waiter/helper/consumer
+CPUs and keeps the in-run affinity and availability checks fail-closed. See
+the [V55 run report](SM-G990B-G990BXXSLIZH2-V55-20261211.md) and [local
+evidence summary](../build/pi-trigger-owner-nice1-after-cmp-cpu6-helper4-consumer-gate-v55-20261211/run-summary.md).
