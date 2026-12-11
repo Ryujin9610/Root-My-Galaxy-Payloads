@@ -90,6 +90,9 @@ static atomic_int route_consumer_requested_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_int route_consumer_selected_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_int route_consumer_current_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_ullong route_consumer_affinity_mask = ATOMIC_VAR_INIT(0);
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+atomic_int route_consumer_role_cpu = ATOMIC_VAR_INIT(-1);
+#endif
 int rmg_diag_route_consumer_tid(void) {
   return atomic_load_explicit(&route_consumer_tid, memory_order_acquire);
 }
@@ -244,6 +247,10 @@ int rmg_diag_select_exact_waiter_cpu(const char *role) {
     __atomic_store_n(&rmg_diag_pi_selected_passive_helper_cpu, -1,
                      __ATOMIC_RELEASE);
 #endif
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+    atomic_store_explicit(&route_consumer_role_cpu, -1,
+                          memory_order_release);
+#endif
     /* Prefer a distinct waiter CPU while leaving the configured passive
      * helper core available. The fresh core_ctl snapshot below filters out
      * isolated or offline candidates before affinity pinning. */
@@ -343,17 +350,65 @@ int rmg_diag_select_exact_waiter_cpu(const char *role) {
         }
       }
       int helper_available = helper_cpu >= 0;
+      int role_tuple_available = helper_available;
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+      static const int consumer_candidates[] = {
+          RMG_DIAG_CONSUMER_CORE, CORE, CORE - 1, CORE - 2,
+          CORE - 3, CORE - 4, CORE - 5, CORE - 6, CORE - 7};
+      int consumer_cpu = -1;
+      if (candidate_available && helper_available) {
+        for (size_t consumer_i = 0;
+             consumer_i < sizeof(consumer_candidates) /
+                              sizeof(consumer_candidates[0]);
+             consumer_i++) {
+          int possible_consumer = consumer_candidates[consumer_i];
+          if (possible_consumer < 0 || possible_consumer >= 64 ||
+              possible_consumer >= CPU_SETSIZE ||
+              possible_consumer == candidate ||
+              possible_consumer == helper_cpu ||
+              possible_consumer == RMG_DIAG_COW_OBSERVER_CPU ||
+              !CPU_ISSET(possible_consumer, &allowed) ||
+              !(dynamic_available_mask & (1ULL << possible_consumer)))
+            continue;
+          consumer_cpu = possible_consumer;
+          break;
+        }
+      }
+      int consumer_available = consumer_cpu >= 0;
+      role_tuple_available = helper_available && consumer_available;
+      if (role_tuple_available) {
+        __atomic_store_n(&rmg_diag_pi_selected_passive_helper_cpu,
+                         helper_cpu, __ATOMIC_RELEASE);
+        atomic_store_explicit(&route_consumer_role_cpu, consumer_cpu,
+                              memory_order_release);
+        pr_info("RMG_PI_ROUTE_ROLES selected=1 waiter=%d helper=%d "
+                "consumer=%d observer=%d online_available=%016llx\n",
+                candidate, helper_cpu, consumer_cpu,
+                RMG_DIAG_COW_OBSERVER_CPU, dynamic_available_mask);
+      } else {
+        pr_info("RMG_PI_ROUTE_ROLES selected=0 waiter=%d helper=%d "
+                "consumer=%d observer=%d waiter_available=%d "
+                "helper_available=%d consumer_available=%d "
+                "online_available=%016llx\n",
+                candidate, helper_cpu, consumer_cpu,
+                RMG_DIAG_COW_OBSERVER_CPU, candidate_available,
+                helper_cpu >= 0, consumer_available,
+                dynamic_available_mask);
+      }
+#else
       if (helper_available) {
         __atomic_store_n(&rmg_diag_pi_selected_passive_helper_cpu,
                          helper_cpu, __ATOMIC_RELEASE);
       }
+#endif
 #else
       int helper_cpu = RMG_DIAG_PASSIVE_COW_HELPER_CORE;
       int helper_available = dynamic_core_ctl_errno == 0 &&
           helper_cpu >= 0 && helper_cpu < 64 &&
           (dynamic_available_mask & (1ULL << helper_cpu)) != 0;
+      int role_tuple_available = helper_available;
 #endif
-      if (!helper_available || !candidate_available) {
+      if (!role_tuple_available || !candidate_available) {
         pr_info("RMG_PI_WAITER_SELECT candidate=%d core_ctl_available=0 "
                 "candidate_available=%d helper=%d helper_available=%d "
                 "selected=0\n",
@@ -376,6 +431,12 @@ int rmg_diag_select_exact_waiter_cpu(const char *role) {
     pr_warning("RMG_PI_WAITER_SELECT role=%s candidate=%d allowed=1 "
                "selected=0 errno=%d; trying next big core\n",
                role_name, candidate, pin_errno);
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+    atomic_store_explicit(&route_consumer_role_cpu, -1,
+                          memory_order_release);
+    __atomic_store_n(&rmg_diag_pi_selected_passive_helper_cpu, -1,
+                     __ATOMIC_RELEASE);
+#endif
     errno = 0;
     int restore_ret = sched_setaffinity(0, sizeof(all_cpus), &all_cpus);
     int restore_errno = restore_ret == 0 ? 0 : errno;
@@ -1760,6 +1821,18 @@ void *consumer_thread(void *arg __attribute__((unused))) {
                         memory_order_release);
 #endif
   int requested_consumer_cpu = RMG_DIAG_CONSUMER_CORE;
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+  requested_consumer_cpu = rmg_diag_pi_consumer_cpu();
+  if (requested_consumer_cpu < 0 || requested_consumer_cpu >= CPU_SETSIZE) {
+    pr_warning("RMG_PI_ROUTE_CONSUMER_PIN no-selected-role=%d stop=1\n",
+               requested_consumer_cpu);
+    atomic_store(&route_consumer_pin_errno, EINVAL);
+    atomic_store_explicit(&route_consumer_pin_ready, 1,
+                          memory_order_release);
+    rmg_diag_record_placement_error(EINVAL);
+    return NULL;
+  }
+#endif
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   requested_consumer_cpu = rmg_diag_pi_consumer_cpu();
   while (!atomic_load_explicit(&route_waiter_pin_ready,
@@ -1966,6 +2039,10 @@ void reset_main_route_state(void) {
   atomic_store(&route_consumer_selected_cpu, -1);
   atomic_store(&route_consumer_current_cpu, -1);
   atomic_store(&route_consumer_affinity_mask, 0);
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+  atomic_store_explicit(&route_consumer_role_cpu, -1,
+                        memory_order_release);
+#endif
   atomic_store(&route_placement_error, 0);
   atomic_store(&waiter_waiting, 0);
   atomic_store(&sanitize_ready, 0);
@@ -2212,15 +2289,26 @@ static int rmg_diag_pi_pre_cmp_affinity_gate(
       consumer_allowed_count == 1 &&
       consumer_allowed_bits == (1ULL << consumer_cpu) &&
       consumer_recorded_mask == consumer_allowed_bits;
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+  int consumer_role_cpu = rmg_diag_pi_consumer_cpu();
+  int consumer_requested_match = consumer_requested == consumer_role_cpu &&
+                                 consumer_role_cpu == consumer_cpu;
+  consumer_affinity_pass = consumer_affinity_pass &&
+                           consumer_requested_match;
+#else
+  int consumer_role_cpu = -1;
+  int consumer_requested_match = 1;
+#endif
   pr_info("RMG_PI_PRE_CMP_CONSUMER_AFFINITY tid=%d ready=%d pin_errno=%d "
           "requested=%d selected=%d current_at_pin=%d "
           "getaffinity=%d errno=%d mask=%016llx recorded=%016llx "
-          "single_cpu=%d pass=%d\n",
+          "single_cpu=%d role_cpu=%d requested_match=%d pass=%d\n",
           consumer_target_tid, consumer_ready, consumer_pin_errno,
           consumer_requested, consumer_selected, consumer_current,
           consumer_affinity_ret, consumer_affinity_errno,
           consumer_allowed_bits, consumer_recorded_mask,
-          consumer_allowed_count == 1, consumer_affinity_pass);
+          consumer_allowed_count == 1, consumer_role_cpu,
+          consumer_requested_match, consumer_affinity_pass);
 
   int current_cpu = sched_getcpu();
   int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
@@ -2374,9 +2462,15 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
                    consumer_cpu < CPU_SETSIZE &&
                    waiter_cpu != helper_cpu &&
                    waiter_cpu != consumer_cpu &&
+                   waiter_cpu != RMG_DIAG_COW_OBSERVER_CPU &&
                    helper_cpu != consumer_cpu &&
                    helper_cpu != RMG_DIAG_COW_OBSERVER_CPU &&
                    consumer_cpu != RMG_DIAG_COW_OBSERVER_CPU;
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+  int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
+  role_match = role_match && observer_cpu >= 0 && observer_cpu < 64 &&
+               observer_cpu < CPU_SETSIZE;
+#endif
 #else
   /* Dynamic waiter placement has the same CORE fallback in fixed-helper mode. */
   int role_match = (waiter_cpu == CORE - 1 || waiter_cpu == CORE - 2 ||
@@ -2392,6 +2486,10 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
       role_match ? (1ULL << waiter_cpu) | (1ULL << helper_cpu) |
                        (1ULL << consumer_cpu)
                  : 0;
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+  if (role_match)
+    required_roles |= 1ULL << observer_cpu;
+#endif
   int core_ctl_match = core_ctl_errno == 0 && role_match &&
       (available_mask & required_roles) == required_roles;
 #else

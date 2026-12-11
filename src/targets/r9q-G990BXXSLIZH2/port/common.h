@@ -702,6 +702,9 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
 #define RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER 0
 #endif
+#ifndef RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+#define RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES 0
+#endif
 #ifndef RMG_DIAG_PI_PRE_CMP_MASK_GATE
 #define RMG_DIAG_PI_PRE_CMP_MASK_GATE 0
 #endif
@@ -739,6 +742,9 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #endif
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
 extern int rmg_diag_pi_selected_passive_helper_cpu;
+#endif
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+extern atomic_int route_consumer_role_cpu;
 #endif
 #ifndef RMG_DIAG_PI_CMP_CYCLE_TRACE
 #define RMG_DIAG_PI_CMP_CYCLE_TRACE 0
@@ -827,6 +833,27 @@ extern int rmg_diag_pi_selected_passive_helper_cpu;
      !RMG_DIAG_COW_CORE_CTL_REQUIRE_ROLES || \
      !RMG_DIAG_PASSIVE_COW_OBSERVER)
 #error "dynamic route helper selection requires the paired waiter and role gates"
+#endif
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES && \
+    (!RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER || \
+     !RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER || \
+     !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
+     !RMG_DIAG_COW_CORE_CTL_REQUIRE_ROLES || \
+     !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+     !defined(RMG_DIAG_COW_CONSUMER_AFFINITY) || \
+     !RMG_DIAG_COW_CONSUMER_AFFINITY || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
+     RMG_DIAG_CFI_ONLY || RMG_DIAG_CFI_PHYSRW_PROOF_ONLY || \
+     RMG_DIAG_PIPE_AFTER_CFI || RMG_DIAG_PIPE_AFTER_CFI_CONTINUE || \
+     RMG_DIAG_PIPE_PHYSRW_ONLY || \
+     RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL)
+#error "dynamic route roles require a single guarded pre-CMP diagnostic with all later exploit stages disabled"
 #endif
 #if RMG_DIAG_PI_CMP_CYCLE_TRACE && \
     (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
@@ -1007,15 +1034,23 @@ static inline int rmg_diag_pi_helper_cpu(void) {
   int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu, __ATOMIC_ACQUIRE);
   return cpu >= 0 ? cpu : RMG_PI_ROLE_HELPER_BASE_CPU;
 }
+#else
+static inline int rmg_diag_pi_helper_cpu(void) {
+  return RMG_DIAG_COW_HELPER_CPU;
+}
+#endif
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+static inline int rmg_diag_pi_consumer_cpu(void) {
+  return atomic_load_explicit(&route_consumer_role_cpu,
+                              memory_order_acquire);
+}
+#elif RMG_DIAG_DYNAMIC_BIG_ROLES
 static inline int rmg_diag_pi_consumer_cpu(void) {
   int cpu = __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
                             __ATOMIC_ACQUIRE);
   return cpu >= 0 ? cpu : RMG_PI_ROLE_CONSUMER_BASE_CPU;
 }
 #else
-static inline int rmg_diag_pi_helper_cpu(void) {
-  return RMG_DIAG_COW_HELPER_CPU;
-}
 static inline int rmg_diag_pi_consumer_cpu(void) {
   return RMG_DIAG_COW_CONSUMER_CPU;
 }
