@@ -13992,7 +13992,7 @@ the [V59 run report](SM-G990B-G990BXXSLIZH2-V59-20261211.md). Its passing
 route tuple was waiter 5, helper 6, consumer 3, observer 0 (`required=0x69`)
 under `available=0x6f`.
 
-### V60–V61 post-cleanup scheduler probe (2026-12-11)
+### V60–V62 post-cleanup scheduler probe (2026-12-11)
 
 V60 added a same-value uclamp `sched_setattr` probe after PI cleanup, but its
 one-attempt run selected waiter 5, helper 4, consumer 6, observer 0. Core_ctl
@@ -14013,14 +14013,18 @@ remained shell UID 2000 with SELinux Enforcing, and had no KernelSU nodes. RMG
 Next's code 255 is the expected diagnostic stop before root continuation.
 This establishes that the post-cleanup no-change scheduler call completed;
 it does not reproduce or explain V57's EDEADLK-to-scheduler panic path. V57's
-checkpoint shows its waiter still in `rt_mutex_wait_proxy_lock` after EDEADLK,
-then an owner nice change and a readiness-monitor scheduler call with
-`UCLAMP_NICE_STEP=1`. V61 called the helper after PI cleanup with both nice
+pre-CMP snapshot shows waiter TID 26314 in the futex wait and owner TID 26315
+in `rt_mutex_wait_proxy_lock`; CMP then returned `EDEADLK`. The checkpoint
+stream does not reveal the waiter's exact state at the later readiness-monitor
+scheduler call with `UCLAMP_NICE_STEP=1`. V61 called the helper after PI cleanup with both nice
 changes disabled. V62 then applied a nice +1 only after the same cleanup, with
 both owner nice changes disabled and without restoring the EDEADLK-to-readiness
 path. That call returned 0 and the nice value changed from 0 to 1 without a
-panic or reboot. This narrows the failure to the earlier PI state/timing path;
-it does not identify the V57 null dereference. The next step is a read-only
-audit of `rt_mutex_adjust_prio_chain()` against V57's captured task state and
-scheduler call sequence. See the [V60 correction and mask
-watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md), [V61 report](SM-G990B-G990BXXSLIZH2-V61-20261211.md), and [V62 report](SM-G990B-G990BXXSLIZH2-V62-20261211.md).
+panic or reboot. The exact V57 crash instruction has now been mapped to a bad
+cached leftmost-waiter pointer in an `rt_mutex` waiter tree. Source review also
+found that the EDEADLK proxy-lock cleanup clears `current->pi_blocked_on`,
+although V57's CMP caller (TID 6628) differs from its proxy waiter (TID 26314);
+this can leave stale PI state and is a plausible contributor, but it does not
+prove how the waiter-tree pointer became `0x2b3`. Keep V57's EDEADLK-to-readiness
+route disabled. See the [V60 correction and mask
+watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md), [V61 report](SM-G990B-G990BXXSLIZH2-V61-20261211.md), [V62 report](SM-G990B-G990BXXSLIZH2-V62-20261211.md), and [read-only rtmutex audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
