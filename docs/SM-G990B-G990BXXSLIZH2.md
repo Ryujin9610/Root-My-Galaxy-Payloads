@@ -13947,3 +13947,16 @@ unexercised. V56 adds joint live selection of distinct waiter/helper/consumer
 CPUs and keeps the in-run affinity and availability checks fail-closed. See
 the [V55 run report](SM-G990B-G990BXXSLIZH2-V55-20261211.md) and [local
 evidence summary](../build/pi-trigger-owner-nice1-after-cmp-cpu6-helper4-consumer-gate-v55-20261211/run-summary.md).
+
+### V56 dynamic route-role selector lifecycle finding (2026-12-11)
+
+V56 selected waiter CPU 6, helper CPU 4, consumer CPU 3, and observer CPU 0
+from the live `available=0x5f` mask. The route consumer then saw CPU `-1`:
+the selector stored the tuple before `run_main_route_threads()`, whose initial
+`reset_main_route_state()` cleared the consumer-role value before worker
+creation. The consumer-affinity check failed, and the final pre-CMP gate
+skipped `CMP_REQUEUE_PI` (`cmp_called=0`). The gate remained fail-closed, so
+this run does not test the trigger. The phone stayed on the same boot ID with
+shell UID 2000, SELinux Enforcing, and no `/dev/ksu`. The next code change is
+to reset state first, then select the tuple before starting route workers;
+retain the consumer-affinity and live-mask checks. See the [V56 run report](SM-G990B-G990BXXSLIZH2-V56-20261211.md).
