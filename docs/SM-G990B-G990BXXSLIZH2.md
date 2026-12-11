@@ -13978,3 +13978,12 @@ that route on the phone. The V58 follow-up disables both owner nice calls and
 enables the EDEADLK abort. For the observed EDEADLK, that bypasses the later
 proxy-lock timeout cleanup, but the CMP syscall still runs the PI chain walk;
 V58 remains build-only after the panic. See the [V57 run report](SM-G990B-G990BXXSLIZH2-V57-20261211.md) and [V58 control build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
+
+V59 adds a build-only, one-route stop after every CMP result. It checks that
+the owner acquired `f_pi_target`; it arms the waiter abort before CMP, then a
+positive CMP count causes the owner to unlock that target before waiting on
+`f_pi_chain`, so a requeued waiter can finish without timing out if the PI
+unlock succeeds promptly. The EDEADLK source-futex timeout path remains
+unchanged. V59 still exercises the CMP chain walk and the positive-result
+unlock/wake path, so it remains offline after the V57 panic. See the [V59
+control report](SM-G990B-G990BXXSLIZH2-V59-20261211.md).

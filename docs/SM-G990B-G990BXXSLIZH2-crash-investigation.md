@@ -1,6 +1,6 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
-## Latest status (2026-12-11; V57 run and V58 offline control build)
+## Latest status (2026-12-11; V57 run and V58/V59 offline control builds)
 
 V57 fixed the route-role reset ordering and reached the PI trigger on the
 phone. Its single `FUTEX_CMP_REQUEUE_PI` call returned `-1/EDEADLK`; because
@@ -14,8 +14,8 @@ Post-reboot read-only checks confirm the phone returned to the expected
 Android 16 firmware and kernel, but remains shell UID 2000 with SELinux
 Enforcing and no KernelSU device/proc/module entries. CFI, physical read/write,
 root continuation, and KernelSU loading were not reached. Do not repeat the
-same EDEADLK-to-readiness route on the phone; continue with offline source
-review of the PI waiter timeout/cleanup path first.
+same EDEADLK-to-readiness route on the phone. The offline source review and
+V58/V59 control builds below document the remaining PI paths and their limits.
 
 That review found the V57 abort check was too late to suppress its configured
 post-CMP owner `setpriority()` call. V58 disables both owner nice changes and
@@ -26,6 +26,14 @@ syscall still runs `rt_mutex_start_proxy_lock()` and its PI chain walk; a
 successful requeue would also leave the later timeout-cleanup path possible.
 V58 remains build-only after the V57 panic.
 See the [V58 source review and build note](SM-G990B-G990BXXSLIZH2-V58-20261211.md).
+
+V59 arms the readiness abort before CMP, then has the owner release
+`f_pi_target` before waiting on `f_pi_chain` if CMP reports a positive count.
+With a successful target unlock before the timeout, the requeued waiter can
+acquire normally instead of timing out into proxy-lock cleanup. The CMP chain
+walk and the unlock/wake PI path still run, and unlock failure can leave
+timeout cleanup possible. V59 is build-only and has not been run on the phone.
+See the [V59 control report](SM-G990B-G990BXXSLIZH2-V59-20261211.md).
 
 ### Earlier status: V33 collector control (2026-12-10)
 

@@ -16,6 +16,10 @@
 #define RMG_DIAG_PI_STOP_AFTER_CMP 0
 #endif
 
+#ifndef RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+#define RMG_DIAG_PI_RELEASE_TARGET_ON_STOP 0
+#endif
+
 #if RMG_DIAG_PI_STOP_BEFORE_CMP && \
     (!defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
      !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
@@ -29,7 +33,8 @@
 #endif
 
 #if RMG_DIAG_PI_STOP_AFTER_CMP && \
-    (!RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK || \
+    ((!RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK && \
+      !RMG_DIAG_PI_RELEASE_TARGET_ON_STOP) || \
      !defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
      !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
      !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
@@ -40,7 +45,38 @@
      !RMG_DIAG_PI_FUTEX_CALL_TRACE || \
      !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
      RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1)
-#error "stop-after-CMP requires one durable PI-probe route with owner-chain lock skipped"
+#error "stop-after-CMP requires a guarded one-route durable PI-probe build with a bounded owner path"
+#endif
+
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP && \
+    (!RMG_DIAG_PI_STOP_AFTER_CMP || RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK || \
+     RMG_DIAG_PI_ABORT_ON_EDEADLK || \
+     RMG_DIAG_PI_STOP_BEFORE_CMP || \
+     !defined(RMG_DIAG_STRICT_ROLE_PLACEMENT) || \
+     RMG_DIAG_STRICT_ROLE_PLACEMENT || \
+     !defined(RMG_DIAG_PI_OWNER_NICE1) || RMG_DIAG_PI_OWNER_NICE1 || \
+     !defined(RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP) || \
+     RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP || \
+     !defined(RMG_DIAG_CFI_ONLY) || RMG_DIAG_CFI_ONLY || \
+     !defined(RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) || \
+     RMG_DIAG_CFI_PHYSRW_PROOF_ONLY || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI) || RMG_DIAG_PIPE_AFTER_CFI || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI_CONTINUE) || \
+     RMG_DIAG_PIPE_AFTER_CFI_CONTINUE || \
+     !defined(RMG_DIAG_PIPE_PHYSRW_ONLY) || RMG_DIAG_PIPE_PHYSRW_ONLY || \
+     !defined(RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL) || \
+     RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL || \
+     !defined(RMG_DIAG_PI_PRE_CMP_MASK_GATE) || \
+     !RMG_DIAG_PI_PRE_CMP_MASK_GATE || \
+     !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_PI_FUTEX_CALL_TRACE) || \
+     !RMG_DIAG_PI_FUTEX_CALL_TRACE || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1)
+#error "target-release control requires one durable, no-nice PI-probe stop build"
 #endif
 
 #if RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK && \
@@ -102,6 +138,11 @@ atomic_int waiter_waiting;
 atomic_int sanitize_ready;
 atomic_int owner_started;
 atomic_int owner_chain_done;
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+static atomic_int rmg_diag_pi_target_lock_acquired;
+static atomic_int rmg_diag_pi_target_release_needed;
+static atomic_int rmg_diag_pi_release_decision_ready;
+#endif
 #if RMG_DIAG_PI_OWNER_NICE1
 static atomic_int rmg_diag_pi_owner_nice_ready;
 #endif
@@ -1687,6 +1728,10 @@ void *owner_thread(void *arg __attribute__((unused))) {
   if (lock_target != 0) {
     pr_error("owner lock target errno=%d\n", errno);
   }
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+  atomic_store_explicit(&rmg_diag_pi_target_lock_acquired,
+                        lock_target == 0, memory_order_release);
+#endif
 
   while (!atomic_load(&waiter_ready)) {
     usleep(1000);
@@ -1725,6 +1770,46 @@ void *owner_thread(void *arg __attribute__((unused))) {
 #endif
 
   atomic_store(&owner_started, 1);
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+  while (!atomic_load_explicit(&rmg_diag_pi_release_decision_ready,
+                               memory_order_acquire)) {
+    usleep(1000);
+  }
+
+  int target_release_needed = atomic_load_explicit(
+      &rmg_diag_pi_target_release_needed, memory_order_acquire);
+  int target_lock_acquired = atomic_load_explicit(
+      &rmg_diag_pi_target_lock_acquired, memory_order_acquire);
+  if (target_release_needed && target_lock_acquired) {
+    errno = 0;
+    long target_unlock_ret =
+        futex_op(&f_pi_target, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+    int target_unlock_errno = target_unlock_ret < 0 ? errno : 0;
+    pr_info("RMG_PI_TARGET_RELEASE tid=%d needed=1 held=1 ret=%ld errno=%d\n",
+            tid, target_unlock_ret, target_unlock_errno);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    char target_release_detail[128];
+    snprintf(target_release_detail, sizeof(target_release_detail),
+             "needed=1,held=1,ret=%ld,errno=%d", target_unlock_ret,
+             target_unlock_errno);
+    rmg_diag_checkpoint_text("pi-target-release", tid,
+                             (unsigned long long)target_unlock_ret,
+                             target_release_detail);
+#endif
+  } else {
+    pr_info("RMG_PI_TARGET_RELEASE tid=%d needed=%d held=%d ret=skipped\n",
+            tid, target_release_needed, target_lock_acquired);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    char target_release_detail[128];
+    snprintf(target_release_detail, sizeof(target_release_detail),
+             "needed=%d,held=%d,ret=skipped", target_release_needed,
+             target_lock_acquired);
+    rmg_diag_checkpoint_text(
+        "pi-target-release", tid, (unsigned long long)target_release_needed,
+        target_release_detail);
+#endif
+  }
+#endif
 #if RMG_DIAG_PI_FUTEX_CALL_TRACE
   int owner_tid = (int)syscall(SYS_gettid);
 #if RMG_DIAG_PI_SKIP_OWNER_CHAIN_LOCK
@@ -2048,6 +2133,11 @@ void reset_main_route_state(void) {
   atomic_store(&sanitize_ready, 0);
   atomic_store(&owner_started, 0);
   atomic_store(&owner_chain_done, 0);
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+  atomic_store(&rmg_diag_pi_target_lock_acquired, 0);
+  atomic_store(&rmg_diag_pi_target_release_needed, 0);
+  atomic_store(&rmg_diag_pi_release_decision_ready, 0);
+#endif
 #if RMG_DIAG_PI_OWNER_NICE1
   atomic_store(&rmg_diag_pi_owner_nice_ready, 0);
 #endif
@@ -2559,6 +2649,12 @@ static int rmg_diag_pi_pre_cmp_mask_gate(void) {
 
 static void rmg_diag_pi_abort_waiter_before_cmp(void) {
   atomic_store_explicit(&route_pre_cmp_abort, 1, memory_order_release);
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+  atomic_store_explicit(&rmg_diag_pi_target_release_needed, 0,
+                        memory_order_relaxed);
+  atomic_store_explicit(&rmg_diag_pi_release_decision_ready, 1,
+                        memory_order_release);
+#endif
   atomic_store(&punch_consume_stop, 1);
   long wake_ret = -1;
   int wake_errno = 0;
@@ -3028,11 +3124,20 @@ void run_main_route_threads(void) {
 
   usleep(100000);
   int pre_cmp_gate_pass = 1;
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+  pre_cmp_gate_pass = atomic_load_explicit(
+      &rmg_diag_pi_target_lock_acquired, memory_order_acquire);
+  if (!pre_cmp_gate_pass) {
+    pr_warning("PI target owner did not acquire f_pi_target; refusing "
+               "CMP_REQUEUE_PI\n");
+  }
+#endif
   int cmp_requeue_issued = 0;
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE
-  pre_cmp_gate_pass = rmg_diag_pi_pre_cmp_mask_gate();
+  int mask_gate_pass = rmg_diag_pi_pre_cmp_mask_gate();
+  pre_cmp_gate_pass = pre_cmp_gate_pass && mask_gate_pass;
   if (!pre_cmp_gate_pass) {
-    pr_warning("pre-CMP mask gate rejected current state; "
+    pr_warning("pre-CMP safety gate rejected current state; "
                "CMP_REQUEUE_PI and readiness route are skipped\n");
     rmg_diag_pi_abort_waiter_before_cmp();
   }
@@ -3071,6 +3176,11 @@ void run_main_route_threads(void) {
 #endif
 
   if (pre_cmp_gate_pass) {
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+    atomic_store_explicit(&route_pre_cmp_abort, 1, memory_order_release);
+    atomic_store(&ghost_bug_armed, 0);
+    pr_info("V59 fail-closed readiness abort armed before CMP_REQUEUE_PI\n");
+#endif
 #if RMG_DIAG_PI_CMP_CYCLE_TRACE
     rmg_diag_pi_cmp_cycle_snapshot("pre", 0, 0);
 #endif
@@ -3085,6 +3195,14 @@ void run_main_route_threads(void) {
 #endif
     pr_info("CMP_REQUEUE_PI ret=%ld errno=%d (EDEADLK=%d)\n",
             requeue_ret, requeue_errno, EDEADLK);
+#if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
+    atomic_store_explicit(&route_pre_cmp_abort, 1, memory_order_release);
+    atomic_store(&ghost_bug_armed, 0);
+    atomic_store_explicit(&rmg_diag_pi_target_release_needed,
+                          requeue_ret > 0, memory_order_release);
+    atomic_store_explicit(&rmg_diag_pi_release_decision_ready, 1,
+                          memory_order_release);
+#endif
 #if RMG_DIAG_PI_OWNER_NICE1_AFTER_CMP
     int owner_nice_post_cmp_ok = 1;
     if (requeue_ret == -1 && requeue_errno == EDEADLK) {
@@ -3153,7 +3271,8 @@ void run_main_route_threads(void) {
     atomic_store(&punch_consume_stop, 1);
     atomic_store(&ghost_bug_armed, 0);
     pr_warning("diagnostic stop-after-CMP is active; skipping SIGUSR1 and "
-               "the readiness route; waiter will exit by timeout\n");
+               "readiness; target release needed=%d before owner-chain wait\n",
+               requeue_ret > 0);
     pre_cmp_gate_pass = 0;
 #else
     if (requeue_ret == -1 && requeue_errno == EDEADLK) {
