@@ -13876,3 +13876,10 @@ all five slots matched. V52 therefore did not reproduce V50's single
 changed canary chunk under the intended CPU placement. It stopped at step
 42 before CFI, physical read/write, or root continuation; the phone remained
 on the same boot ID and KernelSU was not loaded. See the [V52 run analysis](SM-G990B-G990BXXSLIZH2-V52-20261211.md).
+
+The live CPU mask also changed between the gate and COW sampling: V50 went
+from available mask `0xff` to `0x7f`, while V52 went from `0x7f` to `0x3f`;
+helper CPU 4 remained available in both. The first sampled waiter `R`-to-`D`
+interval was 6.106 ms in V50, versus 1.226 ms in V52 and 0.812 ms in V49.
+Only V50 showed a canary mutation. This makes the longer runnable-to-page-
+fault window a timing lead to investigate, not an established cause.
