@@ -13912,3 +13912,14 @@ the latest 60-sample watch held at `0x6f`, with CPU4 isolated while CPU6
 remained available. No additional attempt was started. Run another CPU6
 comparison only when a fresh pre-CMP mask reports both CPU4 and CPU6
 available. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
+
+A later read-only `core_ctl/global_state` snapshot showed
+`online=0xff`, `isolated=0xa0`, `available=0x5f`: CPUs 4 and 6 were
+available, but CPUs 5 and 7 were isolated. The target's route consumer
+defaults to CPU7 (`CORE=6`, `CONSUMER_CORE=CORE+1`), while the V54 pre-CMP
+gate checks the waiter/helper roles and observer affinity but does not
+record the route consumer's effective CPU. V54 had stopped before creating
+route threads, so this is a follow-up diagnostic lead, not an explanation
+for V54's skip. The next source change should log the consumer's selected
+and effective affinity and include the actual CPU in the fail-closed role
+check. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
