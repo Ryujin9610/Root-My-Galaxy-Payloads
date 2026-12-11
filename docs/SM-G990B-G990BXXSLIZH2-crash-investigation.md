@@ -1,6 +1,23 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
-## Latest status (2026-12-10; V33 run on 2026-12-10)
+## Latest status (2026-12-11; V57 run)
+
+V57 fixed the route-role reset ordering and reached the PI trigger on the
+phone. Its single `FUTEX_CMP_REQUEUE_PI` call returned `-1/EDEADLK`; because
+`RMG_DIAG_PI_ABORT_ON_EDEADLK=0`, the payload continued into the SIGUSR1 and
+readiness path. After readiness setup, the phone kernel panicked in TID 26322
+while executing the `sched_setattr` → `rt_mutex_adjust_pi()` path. The fault
+was a NULL-pointer read in `rt_mutex_adjust_prio_chain+0x154/0x890`. The
+checkpoint-to-source correlation and its limits are in the [V57 run report](SM-G990B-G990BXXSLIZH2-V57-20261211.md).
+
+Post-reboot read-only checks confirm the phone returned to the expected
+Android 16 firmware and kernel, but remains shell UID 2000 with SELinux
+Enforcing and no KernelSU device/proc/module entries. CFI, physical read/write,
+root continuation, and KernelSU loading were not reached. Do not repeat the
+same EDEADLK-to-readiness route on the phone; continue with offline source
+review of the PI waiter timeout/cleanup path first.
+
+### Earlier status: V33 collector control (2026-12-10)
 
 V28 run 1 reached the CFI/configfs write and read, then missed the pipe-cache gate; it did not reach the read-only pipe proof or root. A delayed `kernel_panic,fatal_exception` reboot followed on the same boot. A separate generic VulnerabilityProbe PI-futex panic occurred before V28. The later truncated trace ends in `try_module_get()` via `misc_open()`; V28's failure cleanup could explain it, but causation is unproven.
 

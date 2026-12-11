@@ -13970,4 +13970,8 @@ the worker starts; the fail-closed affinity and live core_ctl checks remain
 active. The ARM64 build succeeded with the one-attempt limit and CFI,
 physical read/write, and root continuation disabled. SHA-256 is
 `ccc1e3ce5bb47d64bcded19d4e6451d516cd84a9078ffeeaa9e99449b1c7979d`.
-V57 has not been installed or run on the phone. See the [V57 build note](SM-G990B-G990BXXSLIZH2-V57-20261211.md).
+One on-device attempt reached `FUTEX_CMP_REQUEUE_PI`, which returned
+`EDEADLK`; the readiness route continued and the phone kernel panicked in
+`rt_mutex_adjust_prio_chain()` via `sched_setattr()`. No CFI, physical
+read/write, root continuation, or KernelSU stage was reached. Do not repeat
+that route on the phone. See the [V57 run report](SM-G990B-G990BXXSLIZH2-V57-20261211.md).
