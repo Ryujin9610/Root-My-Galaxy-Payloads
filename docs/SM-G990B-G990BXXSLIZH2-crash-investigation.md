@@ -1,6 +1,19 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
-## Latest status (2026-12-11; V57 run and V58/V59 offline control builds)
+## Latest status (2026-12-11; V63/V64 proc-fallback service trial)
+
+V63 was safely rejected before KASLR because configured waiter CPU5 was not
+allowed by the launch mask. V64 passed the CPU6/helper4/consumer3 placement
+gate and KASLR, but the COW readiness route observed no blocked waiter and
+stopped at step 33. Its canary scan was incomplete; no CFI, physical
+read/write, root continuation, or KernelSU loading followed. RMG Next's
+900-second watchdog killed a CPU-bound shell child after the route stopped.
+The phone remained on the same boot ID with SELinux Enforcing and no KSU node
+or module. The candidate service was downloaded and verified but never loaded,
+so this run says nothing about its driver registration behavior. The manifest
+has been restored to the established service. See the [V63/V64 report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
+
+## V57 panic and V58/V59 controls
 
 V57 fixed the route-role reset ordering and reached the PI trigger on the
 phone. Its single `FUTEX_CMP_REQUEUE_PI` call returned `-1/EDEADLK`; because

@@ -14030,3 +14030,29 @@ failure cause, but does not prove which write changed the cached waiter pointer
 to 0x2b3. Do not repeat V57's EDEADLK-to-readiness route or another owner-chain EDEADLK
 attempt on this firmware; a user-space diagnostic cannot fix the kernel implementation. See the [V60 correction and mask
 watch](SM-G990B-G990BXXSLIZH2-V60-20261211.md), [V61 report](SM-G990B-G990BXXSLIZH2-V61-20261211.md), [V62 report](SM-G990B-G990BXXSLIZH2-V62-20261211.md), and [read-only rtmutex audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
+
+### V63/V64 proc-fallback service trial (2026-12-11)
+
+V63 stopped at the CPU-role preflight because its configured waiter CPU5 was
+excluded by the launch mask `0x5f`; it did not reach KASLR or the readiness
+route. V64 used waiter CPU6, helper CPU4, and consumer CPU3. Its role checks
+passed, KASLR was read from tracefs, and controlled reclaim began. The
+readiness COW route then recorded no blocked waiter (`blocked_samples=0`), no
+readiness calls, and no success. The canary scan was incomplete, so its
+unchanged partial scan is not a full-stream negative result. The route stopped
+at step 33 before CFI, physical read/write, root continuation, or KernelSU
+loading.
+
+The app downloaded and hash-verified the proc-fallback KernelSU service before
+the exploit, but the readiness failure means this run did not test loading that
+service. After the readiness output stopped, the shell child remained
+CPU-bound until RMG Next's 900-second watchdog killed it; the final UI showed
+code 255. The phone did not reboot: boot ID stayed
+`6fe96f50-1acc-4fe0-9899-9890db51e2be`, SELinux remained Enforcing, and no
+KernelSU node or module appeared. This is a failed readiness route followed
+by a timed-out child, not evidence that the candidate service is incompatible.
+
+The temporary manifest selection was restored to the established G990B
+KernelSU service. Do not rerun V64 unchanged. First inspect the route's
+step-33 exit and the CPU-bound post-route shell behavior offline. The detailed
+build, mask, hashes, limits, and result screen are in the [V63/V64 report](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
