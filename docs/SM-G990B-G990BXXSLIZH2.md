@@ -13920,6 +13920,24 @@ defaults to CPU7 (`CORE=6`, `CONSUMER_CORE=CORE+1`), while the V54 pre-CMP
 gate checks the waiter/helper roles and observer affinity but does not
 record the route consumer's effective CPU. V54 had stopped before creating
 route threads, so this is a follow-up diagnostic lead, not an explanation
-for V54's skip. The next source change should log the consumer's selected
-and effective affinity and include the actual CPU in the fail-closed role
-check. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md).
+for V54's skip. V55 added route-consumer TID, selected-CPU, and effective-
+affinity tracing, and made that placement part of the fail-closed role
+check. Its first run stopped earlier because helper CPU4 was isolated;
+the consumer trace remains to be exercised. See the [V53–V54 comparison](SM-G990B-G990BXXSLIZH2-V53-V54-20261211.md)
+and [V55 run report](SM-G990B-G990BXXSLIZH2-V55-20261211.md).
+
+## Latest diagnostic update (2026-12-11; V55 consumer gate)
+
+V55 added route-consumer TID, selected CPU, and effective-affinity logging
+and included the actual consumer placement in the pre-CMP fail-closed gate.
+The one-attempt run stopped earlier: at the route boundary, CPU6 was
+available but fixed helper CPU4 was isolated (online=0xff, isolated=0x90,
+available=0x6f). The selector rejected the waiter/helper role set and
+returned status 42 before CMP_REQUEUE_PI, so the consumer trace itself was
+not reached. The phone stayed on the same boot ID; shell UID remained 2000,
+SELinux was Enforcing, and KernelSU nodes were absent. This is a safe
+placement skip, not a negative trigger result. For the current CPU6/CPU4/CPU5
+waiter/helper/consumer configuration, a read-only launch watch must require
+all three CPUs to be available (available mask includes 0x70); retain the
+in-run consumer affinity check. See the [V55 run report](SM-G990B-G990BXXSLIZH2-V55-20261211.md)
+and [local evidence summary](../build/pi-trigger-owner-nice1-after-cmp-cpu6-helper4-consumer-gate-v55-20261211/run-summary.md).
