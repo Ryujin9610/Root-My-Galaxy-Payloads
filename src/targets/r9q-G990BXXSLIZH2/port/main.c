@@ -194,6 +194,7 @@ atomic_int route_pi_cycle_abort;
 atomic_int pi_owner_tid;
 atomic_int route_done;
 atomic_int waiter_tid;
+atomic_int waiter_futex_returned;
 atomic_int punch_consume_go;
 atomic_int punch_consume_stop;
 atomic_int consumer_calls;
@@ -203,6 +204,10 @@ atomic_int main_route_delay_usec;
 atomic_int pipe_prepare_request;
 atomic_int pipe_prepare_done;
 atomic_int consumer_nice_val;
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+static atomic_llong rmg_diag_pi_lifecycle_handler_enter_us = ATOMIC_VAR_INIT(0);
+static atomic_llong rmg_diag_pi_lifecycle_handler_exit_us = ATOMIC_VAR_INIT(0);
+#endif
 int memfd_leak;
 
 #if RMG_DIAG_DYNAMIC_BIG_ROLES
@@ -221,6 +226,120 @@ int rmg_diag_pi_selected_passive_helper_cpu = -1;
 #endif
 #ifndef RMG_DIAG_CONSUMER_CORE
 #define RMG_DIAG_CONSUMER_CORE CONSUMER_CORE
+#endif
+
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+static long long rmg_diag_pi_lifecycle_now_us(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    return -1;
+  return (long long)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000LL;
+}
+
+static void rmg_diag_pi_lifecycle_event(const char *event, int tid,
+                                        long long related_us, long result,
+                                        int result_errno) {
+  long long now_us = rmg_diag_pi_lifecycle_now_us();
+  long long delta_us = related_us > 0 && now_us >= related_us
+                           ? now_us - related_us : -1;
+  int saved_errno = errno;
+  errno = 0;
+  int cpu = sched_getcpu();
+  int cpu_errno = cpu >= 0 ? 0 : errno;
+  errno = saved_errno;
+
+  int route_done_value = atomic_load(&route_done);
+  int waiter_returned_value = atomic_load(&waiter_futex_returned);
+  int consumer_tid = atomic_load(&route_consumer_tid);
+  int punch_go = atomic_load(&punch_consume_go);
+  int punch_stop = atomic_load(&punch_consume_stop);
+  int calls = atomic_load(&consumer_calls);
+  int success = atomic_load(&consumer_success);
+  long long handler_enter_us = atomic_load_explicit(
+      &rmg_diag_pi_lifecycle_handler_enter_us, memory_order_acquire);
+  long long handler_exit_us = atomic_load_explicit(
+      &rmg_diag_pi_lifecycle_handler_exit_us, memory_order_acquire);
+
+  pr_info("RMG_PI_LIFECYCLE event=%s tid=%d cpu=%d cpu_errno=%d "
+          "mono_us=%lld related_us=%lld delta_us=%lld result=%ld "
+          "result_errno=%d route_done=%d waiter_returned=%d "
+          "handler_enter_us=%lld handler_exit_us=%lld consumer_tid=%d "
+          "punch_go=%d punch_stop=%d calls=%d success=%d\n",
+          event, tid, cpu, cpu_errno, now_us, related_us, delta_us, result,
+          result_errno, route_done_value, waiter_returned_value,
+          handler_enter_us, handler_exit_us, consumer_tid, punch_go,
+          punch_stop, calls, success);
+
+  char detail[320];
+  snprintf(detail, sizeof(detail),
+           "event=%s,cpu=%d,cpu_errno=%d,mono_us=%lld,related_us=%lld,"
+           "delta_us=%lld,result=%ld,result_errno=%d,route_done=%d,"
+           "waiter_returned=%d,handler_enter_us=%lld,handler_exit_us=%lld,"
+           "consumer_tid=%d,punch_go=%d,punch_stop=%d,calls=%d,success=%d",
+           event, cpu, cpu_errno, now_us, related_us, delta_us, result,
+           result_errno, route_done_value, waiter_returned_value,
+           handler_enter_us, handler_exit_us, consumer_tid, punch_go,
+           punch_stop, calls, success);
+  if (strcmp(event, "consumer-start") != 0) {
+    rmg_diag_checkpoint_text("pi-thread-lifecycle",
+                             (unsigned long long)now_us,
+                             (unsigned long long)(unsigned int)tid, detail);
+  }
+}
+
+static void rmg_diag_pi_lifecycle_dump_tasks(const char *phase) {
+  pr_info("RMG_PI_LIFECYCLE_PROCESS phase=%s pid=%d ppid=%d uid=%d\n",
+          phase, getpid(), getppid(), getuid());
+  DIR *task_dir = opendir("/proc/self/task");
+  if (!task_dir) {
+    pr_info("RMG_PI_LIFECYCLE_TASKS phase=%s open_errno=%d\n", phase, errno);
+    return;
+  }
+
+  struct dirent *entry;
+  while ((entry = readdir(task_dir)) != NULL) {
+    char *end = NULL;
+    long tid = strtol(entry->d_name, &end, 10);
+    if (!entry->d_name[0] || !end || *end || tid <= 0)
+      continue;
+
+    char path[96];
+    char name[64] = "?";
+    char state[64] = "?";
+    char wchan[96] = "?";
+    snprintf(path, sizeof(path), "/proc/self/task/%ld/status", tid);
+    FILE *status = fopen(path, "r");
+    if (status) {
+      char line[256];
+      while (fgets(line, sizeof(line), status)) {
+        if (strncmp(line, "Name:", 5) == 0) {
+          snprintf(name, sizeof(name), "%s", line + 5);
+          name[strcspn(name, "\r\n\t ")] = '\0';
+        } else if (strncmp(line, "State:", 6) == 0) {
+          snprintf(state, sizeof(state), "%s", line + 6);
+          state[strcspn(state, "\r\n\t ")] = '\0';
+        }
+      }
+      fclose(status);
+    }
+
+    snprintf(path, sizeof(path), "/proc/self/task/%ld/wchan", tid);
+    FILE *wchan_file = fopen(path, "r");
+    if (wchan_file) {
+      if (fgets(wchan, sizeof(wchan), wchan_file))
+        wchan[strcspn(wchan, "\r\n\t ")] = '\0';
+      fclose(wchan_file);
+    }
+    pr_info("RMG_PI_LIFECYCLE_TASK phase=%s tid=%ld name=%s state=%s "
+            "wchan=%s\n", phase, tid, name, state, wchan);
+    char detail[192];
+    snprintf(detail, sizeof(detail), "phase=%s,name=%s,state=%s,wchan=%s",
+             phase, name, state, wchan);
+    rmg_diag_checkpoint_text("pi-thread-task", (unsigned long long)tid, 0,
+                             detail);
+  }
+  closedir(task_dir);
+}
 #endif
 
 #if RMG_DIAG_PI_STRICT_PLACEMENT && \
@@ -1542,7 +1661,6 @@ void *sanitize_holder_thread(void *arg __attribute__((unused))) {
 
 atomic_int route_in_handler;
 atomic_int ghost_bug_armed;
-atomic_int waiter_futex_returned;
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE
 static atomic_int route_pre_cmp_abort;
 #endif
@@ -1652,6 +1770,10 @@ static void ghost_usr1_handler(int sig) {
   if (!bug_armed)
     return;
   atomic_store(&route_in_handler, 1);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  atomic_store_explicit(&rmg_diag_pi_lifecycle_handler_enter_us,
+                        rmg_diag_pi_lifecycle_now_us(), memory_order_release);
+#endif
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
   atomic_store_explicit(&rmg_diag_pi_readiness_route_entry_us,
                         rmg_diag_pi_timing_now_us(), memory_order_release);
@@ -1664,6 +1786,10 @@ static void ghost_usr1_handler(int sig) {
     do_readiness_pause_route();
   else
     do_pselect_fake_lock_route();
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  atomic_store_explicit(&rmg_diag_pi_lifecycle_handler_exit_us,
+                        rmg_diag_pi_lifecycle_now_us(), memory_order_release);
+#endif
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
   atomic_store_explicit(&rmg_diag_pi_readiness_route_exit_us,
                         rmg_diag_pi_timing_now_us(), memory_order_release);
@@ -1752,7 +1878,15 @@ void *waiter_thread(void *arg __attribute__((unused))) {
                                     atomic_load(&route_waiter_core),
                                     atomic_load(&route_waiter_pin_errno));
 #endif
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  long long waiter_futex_enter_us = rmg_diag_pi_lifecycle_now_us();
+#endif
 #if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
+  errno = 0;
+  long waiter_futex_ret =
+      futex_op(&f_wait, FUTEX_WAIT_REQUEUE_PI, 0, &timeout, &f_pi_target, 0);
+  int waiter_futex_errno = waiter_futex_ret < 0 ? errno : 0;
+#elif RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
   errno = 0;
   long waiter_futex_ret =
       futex_op(&f_wait, FUTEX_WAIT_REQUEUE_PI, 0, &timeout, &f_pi_target, 0);
@@ -1761,6 +1895,11 @@ void *waiter_thread(void *arg __attribute__((unused))) {
   futex_op(&f_wait, FUTEX_WAIT_REQUEUE_PI, 0, &timeout, &f_pi_target, 0);
 #endif
   atomic_store(&waiter_futex_returned, 1);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("waiter-futex-return", tid,
+                              waiter_futex_enter_us, waiter_futex_ret,
+                              waiter_futex_errno);
+#endif
 
   int pre_cmp_abort = 0;
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE
@@ -1837,6 +1976,9 @@ void *waiter_thread(void *arg __attribute__((unused))) {
   }
 #endif
   atomic_store(&route_done, 1);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("waiter-route-done", tid, 0, 1, 0);
+#endif
 
 #if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
   errno = 0;
@@ -2160,7 +2302,8 @@ void *consumer_thread(void *arg __attribute__((unused))) {
   disable_rseq_for_thread();
 #if RMG_DIAG_PI_PRE_CMP_MASK_GATE || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
     (defined(RMG_DIAG_COW_CONSUMER_STATE_TRACE) && \
-     RMG_DIAG_COW_CONSUMER_STATE_TRACE)
+     RMG_DIAG_COW_CONSUMER_STATE_TRACE) || \
+    RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
   atomic_store_explicit(&route_consumer_tid, (int)syscall(SYS_gettid),
                         memory_order_release);
 #endif
@@ -2269,6 +2412,10 @@ void *consumer_thread(void *arg __attribute__((unused))) {
   rmg_diag_thread_affinity_snapshot("route_consumer_ready", 0,
                                     RMG_DIAG_CONSUMER_CORE, -1, 0);
 #endif
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("consumer-start", (int)syscall(SYS_gettid),
+                              0, 0, 0);
+#endif
 
 #if defined(RMG_DIAG_COW_NO_SCHED_SETATTR) && \
     RMG_DIAG_COW_NO_SCHED_SETATTR
@@ -2365,6 +2512,10 @@ void *consumer_thread(void *arg __attribute__((unused))) {
     }
   }
 
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("consumer-exit", (int)syscall(SYS_gettid),
+                              0, 0, 0);
+#endif
   return NULL;
 }
 
@@ -2420,6 +2571,10 @@ void reset_main_route_state(void) {
   atomic_store(&pipe_prepare_request, 0);
   atomic_store(&pipe_prepare_done, 0);
   atomic_store(&consumer_nice_val, 0);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  atomic_store(&rmg_diag_pi_lifecycle_handler_enter_us, 0);
+  atomic_store(&rmg_diag_pi_lifecycle_handler_exit_us, 0);
+#endif
   cfi_last_step = 0;
   cfi_last_errno = 0;
 }
@@ -3618,15 +3773,37 @@ void run_main_route_threads(void) {
     usleep(10000);
   }
 
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("controller-route-done",
+                              (int)syscall(SYS_gettid), 0,
+                              atomic_load(&route_done), 0);
+  rmg_diag_pi_lifecycle_dump_tasks("before-consumer-stop");
+#endif
+
   /* The consumer's outer loop is intentionally persistent while the route
    * runs, but it must not outlive the route. Otherwise it keeps yielding in
    * consumer_thread() after punch_consume_go returns to zero and prevents the
    * Shizuku shell command from finishing. */
   atomic_store(&punch_consume_go, 0);
   atomic_store(&punch_consume_stop, 1);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("consumer-stop-request",
+                              (int)syscall(SYS_gettid), 0, 1, 0);
+#endif
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  long long consumer_join_enter_us = rmg_diag_pi_lifecycle_now_us();
+  rmg_diag_pi_lifecycle_event("consumer-join-enter",
+                              (int)syscall(SYS_gettid), 0, 0, 0);
+#endif
   int consumer_join = pthread_join(consumer, NULL);
   pr_info("RMG_PI_ROUTE_CONSUMER_CLEANUP stop=1 join=%d route_done=1\n",
           consumer_join);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("consumer-join-return",
+                              (int)syscall(SYS_gettid),
+                              consumer_join_enter_us, consumer_join, 0);
+  rmg_diag_pi_lifecycle_dump_tasks("after-consumer-join");
+#endif
 
 #if RMG_DIAG_PI_POST_CLEANUP_SCHED_PROBE
   int post_cleanup_probe_state = 0;
@@ -3697,6 +3874,11 @@ void run_main_route_threads(void) {
 
   atomic_store(&sanitize_ready, 2);
   pthread_join(sanitize_holder, NULL);
+#if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
+  rmg_diag_pi_lifecycle_event("sanitize-holder-joined",
+                              (int)syscall(SYS_gettid), 0, 0, 0);
+  rmg_diag_pi_lifecycle_dump_tasks("route-cleanup-return");
+#endif
 }
 
 static pid_t spawn_allocation_keeper(void) {

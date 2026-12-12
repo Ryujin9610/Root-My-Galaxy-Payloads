@@ -1,6 +1,27 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-12; V67 adaptive-role run)
+## Latest diagnostic update (2026-12-12; V68 thread-lifecycle run)
+
+V68 added waiter/consumer lifecycle timestamps and task-table snapshots around
+the controller's route completion and consumer join. Strict dynamic role
+selection passed with mask `0x5f` and roles waiter/helper/consumer/observer
+`6/4/3/0`. The waiter timed out from `FUTEX_WAIT_REQUEUE_PI` after 8.004 s,
+then the bounded readiness route reached its status-42 guard. Its one
+same-value uclamp call returned success, but the incomplete canary read found
+no changed chunks in the portion scanned; FOPS readback returned zero instead
+of the expected address. The run did not enter CFI, physical read/write, root
+continuation, or KernelSU loading.
+
+The new trace recorded `waiter-route-done` and consumer exit, but no controller
+completion, consumer join, or task-table snapshot. The shell remained active
+until RMG's 900-second timeout killed it. This locates an unresolved gap after
+the waiter published completion, but does not identify the blocking operation.
+The phone stayed on the same boot, responsive, with SELinux Enforcing and no
+KernelSU nodes. Review the controller wait loop and add a bounded controller
+heartbeat before another device run. See the [V68 report](SM-G990B-G990BXXSLIZH2-V68-20261212.md)
+for the artifact hash, detailed trace, and local evidence path.
+
+## Prior diagnostic update (2026-12-12; V67 adaptive-role run)
 
 V67 replaced V66's fixed CPU6 waiter with strict dynamic role selection from
 the live `sched_getaffinity()` mask. The one V67 run passed all exact role pin
