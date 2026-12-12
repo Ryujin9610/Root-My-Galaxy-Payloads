@@ -342,6 +342,68 @@ static void rmg_diag_pi_lifecycle_dump_tasks(const char *phase) {
 }
 #endif
 
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+static void rmg_diag_pi_controller_checkpoint(const char *event,
+                                               const char *phase,
+                                               unsigned long long iteration,
+                                               long long started_us,
+                                               long result,
+                                               int result_errno) {
+  long long now_us = rmg_diag_pi_lifecycle_now_us();
+  long long elapsed_us = started_us > 0 && now_us >= started_us
+                             ? now_us - started_us : -1;
+  int saved_errno = errno;
+  errno = 0;
+  int cpu = sched_getcpu();
+  int cpu_errno = cpu >= 0 ? 0 : errno;
+  errno = saved_errno;
+
+  int sanitize = atomic_load(&sanitize_ready);
+  int waiter_pin = atomic_load(&route_waiter_pin_ready);
+  int consumer_pin = atomic_load(&route_consumer_pin_ready);
+  int waiter_waiting_value = atomic_load(&waiter_waiting);
+  int owner_started_value = atomic_load(&owner_started);
+  int waiter_returned = atomic_load(&waiter_futex_returned);
+  int route_done_value = atomic_load(&route_done);
+  int tid = (int)syscall(SYS_gettid);
+  char detail[256];
+  snprintf(detail, sizeof(detail),
+           "event=%s,phase=%s,cpu=%d,cpu_errno=%d,elapsed_us=%lld,"
+           "iter=%llu,sanitize=%d,waiter_pin=%d,consumer_pin=%d,"
+           "waiter_waiting=%d,owner_started=%d,waiter_returned=%d,"
+           "route_done=%d,result=%ld,errno=%d",
+           event, phase, cpu, cpu_errno, elapsed_us, iteration, sanitize,
+           waiter_pin, consumer_pin, waiter_waiting_value,
+           owner_started_value, waiter_returned, route_done_value, result,
+           result_errno);
+  pr_info("RMG_PI_CONTROLLER event=%s phase=%s tid=%d cpu=%d elapsed_us=%lld "
+          "iter=%llu sanitize=%d waiter_pin=%d consumer_pin=%d "
+          "waiter_waiting=%d owner_started=%d waiter_returned=%d "
+          "route_done=%d result=%ld errno=%d\n",
+          event, phase, tid, cpu, elapsed_us, iteration, sanitize, waiter_pin,
+          consumer_pin, waiter_waiting_value, owner_started_value,
+          waiter_returned, route_done_value, result, result_errno);
+  rmg_diag_checkpoint_text_force("pi-controller", (unsigned long long)now_us,
+                                 (unsigned long long)(unsigned int)tid,
+                                 detail);
+}
+
+static void rmg_diag_pi_controller_heartbeat_if_due(
+    const char *phase, unsigned long long iteration, long long started_us,
+    long long *next_heartbeat_us) {
+  long long now_us = rmg_diag_pi_lifecycle_now_us();
+  if (now_us < 0 || !next_heartbeat_us)
+    return;
+  if (*next_heartbeat_us <= 0)
+    *next_heartbeat_us = started_us + 1000000LL;
+  if (now_us >= *next_heartbeat_us) {
+    rmg_diag_pi_controller_checkpoint("heartbeat", phase, iteration,
+                                      started_us, 0, 0);
+    *next_heartbeat_us = now_us + 1000000LL;
+  }
+}
+#endif
+
 #if RMG_DIAG_PI_STRICT_PLACEMENT && \
     (RMG_DIAG_WAITER_CORE != RMG_DIAG_COW_WAITER_CPU || \
      RMG_DIAG_CONSUMER_CORE != RMG_DIAG_COW_CONSUMER_CPU)
@@ -1237,9 +1299,27 @@ static void *rmg_diag_role_pin_probe_thread(void *arg) {
 }
 
 static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long controller_preflight_start_us = 0;
+  if (before_trigger) {
+    controller_preflight_start_us = rmg_diag_pi_lifecycle_now_us();
+    rmg_diag_pi_controller_checkpoint("phase-enter", phase, 0,
+                                      controller_preflight_start_us, 0, 0);
+  }
+#endif
 #if defined(RMG_DIAG_PI_AFFINITY_CONTEXT_TRACE) && \
     RMG_DIAG_PI_AFFINITY_CONTEXT_TRACE
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  if (before_trigger)
+    rmg_diag_pi_controller_checkpoint("phase-enter", "affinity-context", 0,
+                                      controller_preflight_start_us, 0, 0);
+#endif
   rmg_diag_pi_log_affinity_context(phase);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  if (before_trigger)
+    rmg_diag_pi_controller_checkpoint("phase-return", "affinity-context", 0,
+                                      controller_preflight_start_us, 0, 0);
+#endif
 #else
   (void)phase;
 #endif
@@ -1255,6 +1335,12 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
   if (inherited_ret != 0) {
     pr_warning("strict PI CPU preflight cannot read inherited mask errno=%d\n",
                inherited_errno);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    if (before_trigger)
+      rmg_diag_pi_controller_checkpoint("phase-return", "role-preflight", 0,
+                                         controller_preflight_start_us, 0,
+                                         inherited_errno);
+#endif
     return 0;
   }
 
@@ -1444,9 +1530,22 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
     }
 
     pthread_t thread;
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    if (before_trigger)
+      rmg_diag_pi_controller_checkpoint("probe-create-enter", probes[i].role,
+                                         (unsigned long long)i,
+                                         controller_preflight_start_us, 0, 0);
+#endif
     int create_ret = pthread_create(&thread, NULL,
                                     rmg_diag_role_pin_probe_thread,
                                     &probes[i]);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    if (before_trigger)
+      rmg_diag_pi_controller_checkpoint("probe-create-return", probes[i].role,
+                                         (unsigned long long)i,
+                                         controller_preflight_start_us,
+                                         create_ret, create_ret);
+#endif
     if (create_ret != 0) {
       probes[i].error = create_ret;
       role_tests_passed = 0;
@@ -1455,7 +1554,20 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
                  probes[i].role, probes[i].cpu, create_ret);
       continue;
     }
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    if (before_trigger)
+      rmg_diag_pi_controller_checkpoint("probe-join-enter", probes[i].role,
+                                         (unsigned long long)i,
+                                         controller_preflight_start_us, 0, 0);
+#endif
     int join_ret = pthread_join(thread, NULL);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    if (before_trigger)
+      rmg_diag_pi_controller_checkpoint("probe-join-return", probes[i].role,
+                                         (unsigned long long)i,
+                                         controller_preflight_start_us,
+                                         join_ret, join_ret);
+#endif
     if (join_ret != 0 || !probes[i].verified) {
       if (join_ret != 0)
         probes[i].error = join_ret;
@@ -1573,6 +1685,12 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
           restored_errno, restored_bits, restored_mask_matches,
           restored_mask_subset_allowed, selected_roles_in_allowed_mask,
           restored_matches, passed);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  if (before_trigger)
+    rmg_diag_pi_controller_checkpoint("phase-return", "role-preflight", 0,
+                                       controller_preflight_start_us,
+                                       passed, 0);
+#endif
   return passed;
 }
 #endif
@@ -2408,6 +2526,12 @@ void *consumer_thread(void *arg __attribute__((unused))) {
           consumer_affinity_bits, consumer_affinity_count,
           consumer_current_cpu, consumer_current_errno, consumer_pin_errno);
 #endif
+#if RMG_DIAG_STRICT_ROLE_PLACEMENT && !RMG_DIAG_PI_PRE_CMP_MASK_GATE
+  /* The controller waits for this publication after the consumer's exact
+   * pin succeeds. The optional pre-CMP mask gate publishes it later when
+   * enabled; without that gate, publish readiness here. */
+  atomic_store_explicit(&route_consumer_pin_ready, 1, memory_order_release);
+#endif
 #if RMG_DIAG_THREAD_AFFINITY_TRACE
   rmg_diag_thread_affinity_snapshot("route_consumer_ready", 0,
                                     RMG_DIAG_CONSUMER_CORE, -1, 0);
@@ -3218,9 +3342,28 @@ void run_waiter32_route(void) {
   f_pi_sanitize = 0;
   atomic_store(&sanitize_ready, 0);
   SYSCHK(pthread_create(&sanitize_holder, NULL, sanitize_holder_thread, NULL));
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long sanitize_wait_start_us = rmg_diag_pi_lifecycle_now_us();
+  long long sanitize_next_heartbeat_us = 0;
+  unsigned long long sanitize_wait_iterations = 0;
+  rmg_diag_pi_controller_checkpoint("phase-enter", "sanitize-ready", 0,
+                                      sanitize_wait_start_us, 0, 0);
+#endif
   while (!atomic_load(&sanitize_ready)) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    sanitize_wait_iterations++;
+    rmg_diag_pi_controller_heartbeat_if_due(
+        "sanitize-ready", sanitize_wait_iterations, sanitize_wait_start_us,
+        &sanitize_next_heartbeat_us);
+#endif
     usleep(1000);
   }
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "sanitize-ready",
+                                     sanitize_wait_iterations,
+                                     sanitize_wait_start_us,
+                                     atomic_load(&sanitize_ready), 0);
+#endif
 
   if (w32_spawn() < 0) return;
 
@@ -3495,9 +3638,29 @@ void run_main_route_threads(void) {
   SYSCHK(pthread_create(&consumer, NULL, consumer_thread, NULL));
 
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long waiter_pin_wait_start_us = rmg_diag_pi_lifecycle_now_us();
+  long long waiter_pin_next_heartbeat_us = 0;
+  unsigned long long waiter_pin_wait_iterations = 0;
+  rmg_diag_pi_controller_checkpoint("phase-enter", "waiter-pin-ready", 0,
+                                      waiter_pin_wait_start_us, 0, 0);
+#endif
   while (!atomic_load_explicit(&route_waiter_pin_ready,
-                               memory_order_acquire))
+                               memory_order_acquire)) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    waiter_pin_wait_iterations++;
+    rmg_diag_pi_controller_heartbeat_if_due(
+        "waiter-pin-ready", waiter_pin_wait_iterations,
+        waiter_pin_wait_start_us, &waiter_pin_next_heartbeat_us);
+#endif
     __asm__ volatile("yield" ::: "memory");
+  }
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "waiter-pin-ready",
+                                     waiter_pin_wait_iterations,
+                                     waiter_pin_wait_start_us,
+                                     atomic_load(&route_waiter_pin_errno), 0);
+#endif
   int waiter_pin_errno = atomic_load(&route_waiter_pin_errno);
   if (waiter_pin_errno != 0) {
     pr_warning("strict role placement rejected waiter errno=%d; stopping "
@@ -3507,9 +3670,29 @@ void run_main_route_threads(void) {
     return;
   }
 
+  #if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long consumer_pin_wait_start_us = rmg_diag_pi_lifecycle_now_us();
+  long long consumer_pin_next_heartbeat_us = 0;
+  unsigned long long consumer_pin_wait_iterations = 0;
+  rmg_diag_pi_controller_checkpoint("phase-enter", "consumer-pin-ready", 0,
+                                      consumer_pin_wait_start_us, 0, 0);
+  #endif
   while (!atomic_load_explicit(&route_consumer_pin_ready,
-                               memory_order_acquire))
+                               memory_order_acquire)) {
+  #if RMG_DIAG_PI_CONTROLLER_TRACE
+    consumer_pin_wait_iterations++;
+    rmg_diag_pi_controller_heartbeat_if_due(
+        "consumer-pin-ready", consumer_pin_wait_iterations,
+        consumer_pin_wait_start_us, &consumer_pin_next_heartbeat_us);
+  #endif
     __asm__ volatile("yield" ::: "memory");
+  }
+  #if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "consumer-pin-ready",
+                                     consumer_pin_wait_iterations,
+                                     consumer_pin_wait_start_us,
+                                     atomic_load(&route_consumer_pin_errno), 0);
+  #endif
   int consumer_pin_errno = atomic_load(&route_consumer_pin_errno);
   if (consumer_pin_errno != 0) {
     pr_warning("strict role placement rejected consumer errno=%d; stopping "
@@ -3520,12 +3703,42 @@ void run_main_route_threads(void) {
   }
 #endif
 
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long workers_wait_start_us = rmg_diag_pi_lifecycle_now_us();
+  long long workers_next_heartbeat_us = 0;
+  unsigned long long workers_wait_iterations = 0;
+  rmg_diag_pi_controller_checkpoint("phase-enter", "workers-started", 0,
+                                      workers_wait_start_us, 0, 0);
+#endif
   while (!atomic_load(&waiter_waiting) || !atomic_load(&owner_started)) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    workers_wait_iterations++;
+    rmg_diag_pi_controller_heartbeat_if_due(
+        "workers-started", workers_wait_iterations, workers_wait_start_us,
+        &workers_next_heartbeat_us);
+#endif
     usleep(1000);
   }
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "workers-started",
+                                     workers_wait_iterations,
+                                     workers_wait_start_us, 1, 0);
+#endif
 
 #if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT
-  if (!rmg_diag_pi_role_preflight(1, "pre-requeue")) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long preflight_start_us = rmg_diag_pi_lifecycle_now_us();
+  rmg_diag_pi_controller_checkpoint("phase-enter", "pre-requeue-preflight",
+                                      0, preflight_start_us, 0, 0);
+#endif
+  int pre_requeue_preflight_pass =
+      rmg_diag_pi_role_preflight(1, "pre-requeue");
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "pre-requeue-preflight",
+                                     0, preflight_start_us,
+                                     pre_requeue_preflight_pass, 0);
+#endif
+  if (!pre_requeue_preflight_pass) {
     pr_warning("strict PI role preflight failed; stopping before "
                "CMP_REQUEUE_PI\n");
     rmg_diag_record_placement_error(ENODEV);
@@ -3540,7 +3753,16 @@ void run_main_route_threads(void) {
 #endif
 #endif
 
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long pre_cmp_settle_start_us = rmg_diag_pi_lifecycle_now_us();
+  rmg_diag_pi_controller_checkpoint("phase-enter", "pre-cmp-settle", 0,
+                                      pre_cmp_settle_start_us, 0, 0);
+#endif
   usleep(100000);
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "pre-cmp-settle", 0,
+                                     pre_cmp_settle_start_us, 0, 0);
+#endif
   int pre_cmp_gate_pass = 1;
 #if RMG_DIAG_PI_RELEASE_TARGET_ON_STOP
   pre_cmp_gate_pass = atomic_load_explicit(
@@ -3602,11 +3824,21 @@ void run_main_route_threads(void) {
 #if RMG_DIAG_PI_CMP_CYCLE_TRACE
     rmg_diag_pi_cmp_cycle_snapshot("pre", 0, 0);
 #endif
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    long long cmp_start_us = rmg_diag_pi_lifecycle_now_us();
+    rmg_diag_pi_controller_checkpoint("phase-enter", "cmp-requeue-pi", 0,
+                                        cmp_start_us, 0, 0);
+#endif
     errno = 0;
     cmp_requeue_issued = 1;
     long requeue_ret = futex_op(&f_wait, FUTEX_CMP_REQUEUE_PI, 1,
                                 (void *)1, &f_pi_target, 0);
     int requeue_errno = errno;
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    rmg_diag_pi_controller_checkpoint("phase-return", "cmp-requeue-pi", 0,
+                                       cmp_start_us, requeue_ret,
+                                       requeue_errno);
+#endif
 #if RMG_DIAG_PI_CMP_TIMING_TRACE
     atomic_store_explicit(&rmg_diag_pi_cmp_return_us,
                           rmg_diag_pi_timing_now_us(), memory_order_release);
@@ -3759,7 +3991,20 @@ void run_main_route_threads(void) {
     pr_info("CMP_REQUEUE_PI skipped by pre-CMP gate\n");
   }
 
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  long long route_done_wait_start_us = rmg_diag_pi_lifecycle_now_us();
+  long long route_done_next_heartbeat_us = 0;
+  unsigned long long route_done_wait_iterations = 0;
+  rmg_diag_pi_controller_checkpoint("phase-enter", "route-done-wait", 0,
+                                      route_done_wait_start_us, 0, 0);
+#endif
   while (!atomic_load(&route_done)) {
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+    route_done_wait_iterations++;
+    rmg_diag_pi_controller_heartbeat_if_due(
+        "route-done-wait", route_done_wait_iterations,
+        route_done_wait_start_us, &route_done_next_heartbeat_us);
+#endif
     if (atomic_exchange(&pipe_prepare_request, 0)) {
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
       rmg_diag_checkpoint("pipe-prepare-request", getpid(), 0);
@@ -3772,6 +4017,12 @@ void run_main_route_threads(void) {
     }
     usleep(10000);
   }
+#if RMG_DIAG_PI_CONTROLLER_TRACE
+  rmg_diag_pi_controller_checkpoint("phase-return", "route-done-wait",
+                                     route_done_wait_iterations,
+                                     route_done_wait_start_us,
+                                     atomic_load(&route_done), 0);
+#endif
 
 #if RMG_DIAG_PI_THREAD_LIFECYCLE_TRACE
   rmg_diag_pi_lifecycle_event("controller-route-done",

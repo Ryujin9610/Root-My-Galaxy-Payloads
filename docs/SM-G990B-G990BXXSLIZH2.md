@@ -1,5 +1,21 @@
 # SM-G990B G990BXXSLIZH2 validation
 
+## Latest diagnostic update (2026-12-12; V69 controller stall and V70 fix)
+
+V69's durable trace localized the apparent hang to the controller's
+`consumer-pin-ready` spin: the consumer had successfully pinned to CPU3 and
+exited, but the readiness flag remained zero while the controller spun on
+CPU6. Source review found no success-path publication when strict role pinning
+was enabled and the optional pre-CMP mask gate was disabled. V70 now publishes
+readiness after that successful pin and retains the controller heartbeat to
+verify the wait returns. Its diagnostic artifact is built and staged on the
+phone with the expected hash. The phone remains healthy, but V70 has not yet
+been imported or run because the laptop's RealVNC Viewer is disconnected and
+computer-use input is returning Windows “Access is denied.” CFI,
+physical read/write, root continuation, KernelSU loading, and partition writes
+remain disabled. See the [V69/V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md)
+for the trace, source fix, artifact hashes, and current blocker.
+
 ## Latest diagnostic update (2026-12-12; V68 thread-lifecycle run)
 
 V68 added waiter/consumer lifecycle timestamps and task-table snapshots around
