@@ -14191,3 +14191,22 @@ A later reboot completed on the same firmware/kernel with boot reason `reboot,re
 ### V75 early PI-chain panic (2026-12-12)
 
 The V75 artifact (`676dc2f…f4cbcdd7`) was imported into RMG Next and one outer attempt was launched. The phone panicked before reaching the COW result, CFI, pipe-cache gate, or KernelSU loader. Pstore records a NULL dereference at `0x2ea` in `rt_mutex_adjust_prio_chain+0x154`; the faulting instruction reads `[x0 + 0x38]` with `x0=0x2b2`. This is the same instruction and field identified in the V57 audit (`x0=0x2b3`, FAR `0x2eb`), consistent with another malformed low `rt_mutex_waiter` pointer. The TID mapping strengthens the V57 connection: TID `12547` entered `FUTEX_WAIT_REQUEUE_PI`, TID `16498` called `FUTEX_CMP_REQUEUE_PI` and got `EDEADLK`, then readiness worker TID `12558` called the scheduler path targeting waiter TID `12547`. The V75 default abort flag was off, so the payload continued into the signal/readiness route. The kernel's wrong-task cleanup runs inside `FUTEX_CMP_REQUEUE_PI` before user-space receives `EDEADLK`; the existing abort flag only suppresses the later signal and overlay. V70 demonstrated that diagnostic stop without obtaining root. The exact write that produced `0x2b2` remains unproven. The V75 `pr_error()` to `pr_warning()` pipe-page fix was not reached and remains unverified. After reboot, the phone retained the same firmware/kernel, `ro.boot.bootreason=kernel_panic,null`, `/dev/ksu` was absent, and `/proc/modules` showed no KernelSU module. KernelSU Manager was not reopened because the run never reached its loading stage. Do not rerun V75 unchanged. See the [V75 report](SM-G990B-G990BXXSLIZH2-V75-20261212.md), [V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md), and [V57 rtmutex audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
+
+### V36 proc-fallback attempt and configfs usercopy panic (2026-12-12)
+
+One RMG Next run used the imported V36 exploit with the proc-fallback
+KernelSU service. The route passed its observed COW readiness gate, completed
+the CFI write/read, and found a full controlled-mm group, but the phone
+panicked before root or KernelSU loading. DropBox captured
+`usercopy_abort -> __check_heap_object -> simple_read_from_buffer ->
+configfs_read_file`. The faulting shell PID was a child of the payload shell.
+
+The imported binary was built from source HEAD `9166326`, before V40 commit
+`c6877f6` removed the firmware-specific stale `KMALLOC_CACHES` alias read.
+The panic stack and pipe-preparation timing fit that known hardened-usercopy
+hazard; the missing cache-gate checkpoint leaves the exact read unproven.
+KernelSU loading was enabled and module disabling was off, but the loader
+stage did not run, so this attempt does not test the proc-fallback service or
+the module toggle. Do not rerun the imported V36 binary unchanged. See the
+[detailed run report](SM-G990B-G990BXXSLIZH2-V36-proc-fallback-20261212.md)
+and the [V38–V40 source review](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).

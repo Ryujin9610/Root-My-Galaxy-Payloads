@@ -1,5 +1,22 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
+## Latest status (2026-12-12; V36 proc-fallback attempt)
+
+The one-attempt V36 run passed the observed COW readiness gate, completed the
+35-byte CFI write/read, and found a full controlled-mm group. It then panicked
+before root or KernelSU loading. DropBox records
+`usercopy_abort -> __check_heap_object -> simple_read_from_buffer ->
+configfs_read_file` in PID 20449, a shell child of the RMG payload. The
+imported binary was built from source HEAD `9166326`, before V40 commit
+`c6877f6` removed a known bad static `KMALLOC_CACHES` alias read that can
+trigger hardened-usercopy panic in this configfs path. This makes the
+pre-V40 cache reader the leading explanation, but the exact read is not
+proven because the RMG log ends before a cache-gate result. KernelSU loading
+was enabled and module disabling was off; neither loader nor module setting
+was reached. The device recovered on the same firmware/kernel, with shell
+UID 2000 and no KSU nodes/module. Do not rerun the imported binary unchanged.
+See the [V36 proc-fallback report](SM-G990B-G990BXXSLIZH2-V36-proc-fallback-20261212.md).
+
 ## Latest status (2026-12-12; V36/V63 reclaim comparison and KernelSU check)
 
 Neither RMG Next run obtained root. V63 reached its COW readiness trigger but
