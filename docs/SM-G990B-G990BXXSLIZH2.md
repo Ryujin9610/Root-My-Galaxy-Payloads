@@ -15,9 +15,10 @@ root continuation, KernelSU loading, and partition writes remain disabled.
 Existing V45/V57 analysis identifies this `EDEADLK` as the intentionally
 constructed owner/waiter lock cycle. The exact LIZH2 kernel image confirms the
 unsafe proxy-waiter cleanup path. V70's abort guard kept the run out of the
-signal/readiness path; do not repeat the same owner-chain attempt. Further
-work stays read-only and compares V70 with the prior positive-requeue V59
-control and rtmutex source audit. See the [V69/V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md)
+signal/readiness path; do not repeat the same owner-chain attempt. The prior
+V59 control returned a positive requeue after deferring the owner-chain lock;
+it is a separate control, not evidence that the EDEADLK cleanup is safe.
+Further work stays read-only. See the [V69/V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md)
 for the build hashes and full trace.
 
 ## Latest diagnostic update (2026-12-12; V68 thread-lifecycle run)
