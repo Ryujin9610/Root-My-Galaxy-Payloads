@@ -705,6 +705,9 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
 #define RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES 0
 #endif
+#ifndef RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+#define RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT 0
+#endif
 #ifndef RMG_DIAG_PI_PRE_CMP_MASK_GATE
 #define RMG_DIAG_PI_PRE_CMP_MASK_GATE 0
 #endif
@@ -854,6 +857,36 @@ extern atomic_int route_consumer_role_cpu;
      RMG_DIAG_PIPE_PHYSRW_ONLY || \
      RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL)
 #error "dynamic route roles require a single guarded pre-CMP diagnostic with all later exploit stages disabled"
+#endif
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT && \
+    (!RMG_DIAG_PI_STRICT_PLACEMENT || !RMG_DIAG_PI_DYNAMIC_BIG_ROLES || \
+     RMG_PI_DYNAMIC_ROLE_PLACEMENT || RMG_DIAG_PI_WAITER_PIN_EXACT || \
+     RMG_DIAG_PI_DYNAMIC_ROUTE_WAITER || \
+     RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER || \
+     RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES || \
+     !defined(RMG_DIAG_PI_PROBE_ONLY) || !RMG_DIAG_PI_PROBE_ONLY || \
+     !defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) || \
+     !RMG_DIAG_UCLAMP_TRIGGER_ONLY || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
+     !defined(RMG_DIAG_FOPS_READBACK_ONLY) || \
+     !RMG_DIAG_FOPS_READBACK_ONLY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_CFI_ONLY) || RMG_DIAG_CFI_ONLY || \
+     !defined(RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) || \
+     RMG_DIAG_CFI_PHYSRW_PROOF_ONLY || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI) || RMG_DIAG_PIPE_AFTER_CFI || \
+     !defined(RMG_DIAG_PIPE_AFTER_CFI_CONTINUE) || \
+     RMG_DIAG_PIPE_AFTER_CFI_CONTINUE || \
+     !defined(RMG_DIAG_PIPE_PHYSRW_ONLY) || \
+     RMG_DIAG_PIPE_PHYSRW_ONLY || \
+     !defined(RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL) || \
+     RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL || \
+     !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+     !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+     !defined(RMG_DIAG_COW_CONSUMER_AFFINITY) || \
+     !RMG_DIAG_COW_CONSUMER_AFFINITY)
+#error "strict adaptive roles require the bounded one-route diagnostic with dynamic PI roles, exact affinity checks, and all later exploit stages disabled"
 #endif
 #if RMG_DIAG_PI_CMP_CYCLE_TRACE && \
     (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
@@ -1022,7 +1055,14 @@ extern atomic_int route_consumer_role_cpu;
 #define RMG_PI_ROLE_HELPER_BASE_CPU RMG_PI_ROUTE_HELPER_CPU
 #define RMG_PI_ROLE_CONSUMER_BASE_CPU RMG_PI_ROUTE_CONSUMER_CPU
 #else
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+extern atomic_int rmg_diag_pi_selected_strict_waiter_cpu;
+#define RMG_PI_ROLE_WAITER_CPU \
+  atomic_load_explicit(&rmg_diag_pi_selected_strict_waiter_cpu, \
+                       memory_order_acquire)
+#else
 #define RMG_PI_ROLE_WAITER_CPU RMG_DIAG_COW_WAITER_CPU
+#endif
 #define RMG_PI_ROLE_HELPER_BASE_CPU RMG_DIAG_COW_HELPER_CPU
 #define RMG_PI_ROLE_CONSUMER_BASE_CPU RMG_DIAG_COW_CONSUMER_CPU
 #endif

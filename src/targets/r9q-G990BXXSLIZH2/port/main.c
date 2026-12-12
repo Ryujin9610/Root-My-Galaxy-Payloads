@@ -209,6 +209,9 @@ int memfd_leak;
 int rmg_diag_pi_dynamic_helper_cpu = -1;
 int rmg_diag_pi_dynamic_consumer_cpu = -1;
 #endif
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+atomic_int rmg_diag_pi_selected_strict_waiter_cpu = ATOMIC_VAR_INIT(-1);
+#endif
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
 int rmg_diag_pi_selected_passive_helper_cpu = -1;
 #endif
@@ -775,7 +778,97 @@ static int rmg_diag_pi_select_big_roles(const cpu_set_t *allowed,
                                        int before_trigger,
                                        int *helper_cpu,
                                        int *consumer_cpu) {
-#if RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+  int waiter = RMG_PI_ROLE_WAITER_CPU;
+  int selected_helper = __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu,
+                                         __ATOMIC_ACQUIRE);
+  int selected_consumer = __atomic_load_n(&rmg_diag_pi_dynamic_consumer_cpu,
+                                           __ATOMIC_ACQUIRE);
+  if (waiter < 0 || waiter >= CPU_SETSIZE ||
+      RMG_DIAG_COW_OBSERVER_CPU < 0 ||
+      RMG_DIAG_COW_OBSERVER_CPU >= CPU_SETSIZE ||
+      !CPU_ISSET(waiter, allowed) ||
+      !CPU_ISSET(RMG_DIAG_COW_OBSERVER_CPU, allowed)) {
+    __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, -1, __ATOMIC_RELEASE);
+    __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, -1,
+                     __ATOMIC_RELEASE);
+    *helper_cpu = -1;
+    *consumer_cpu = -1;
+    pr_warning("RMG_PI_STRICT_DYNAMIC_ROLE_SELECT waiter=%d observer=%d "
+               "allowed=%016llx valid=0\n",
+               waiter, RMG_DIAG_COW_OBSERVER_CPU,
+               rmg_diag_strict_affinity_mask64(allowed));
+    return 0;
+  }
+  if (before_trigger) {
+    int valid = waiter >= 0 && waiter < CPU_SETSIZE &&
+        selected_helper >= 0 && selected_helper < CPU_SETSIZE &&
+        selected_consumer >= 0 && selected_consumer < CPU_SETSIZE &&
+        selected_helper != waiter && selected_consumer != waiter &&
+        selected_helper != selected_consumer &&
+        selected_helper != RMG_DIAG_COW_OBSERVER_CPU &&
+        selected_consumer != RMG_DIAG_COW_OBSERVER_CPU &&
+        CPU_ISSET(waiter, allowed) && CPU_ISSET(selected_helper, allowed) &&
+        CPU_ISSET(selected_consumer, allowed) &&
+        RMG_DIAG_COW_OBSERVER_CPU >= 0 &&
+        RMG_DIAG_COW_OBSERVER_CPU < CPU_SETSIZE &&
+        CPU_ISSET(RMG_DIAG_COW_OBSERVER_CPU, allowed);
+    *helper_cpu = selected_helper;
+    *consumer_cpu = selected_consumer;
+    pr_info("RMG_PI_STRICT_DYNAMIC_ROLE_SELECT reuse=1 waiter=%d helper=%d "
+            "consumer=%d observer=%d allowed=%016llx valid=%d\n",
+            waiter, selected_helper, selected_consumer,
+            RMG_DIAG_COW_OBSERVER_CPU,
+            rmg_diag_strict_affinity_mask64(allowed), valid);
+    return valid;
+  }
+
+  static const int helper_candidates[] = {
+      RMG_DIAG_COW_HELPER_CPU, 4, 5, 6};
+  static const int consumer_candidates[] = {
+      RMG_DIAG_COW_CONSUMER_CPU, 3, 2, 1, 0};
+  for (size_t i = 0;
+       i < sizeof(helper_candidates) / sizeof(helper_candidates[0]); i++) {
+    int candidate_helper = helper_candidates[i];
+    if (candidate_helper < 0 || candidate_helper >= CPU_SETSIZE ||
+        candidate_helper == waiter ||
+        candidate_helper == RMG_DIAG_COW_OBSERVER_CPU ||
+        !CPU_ISSET(candidate_helper, allowed))
+      continue;
+    for (size_t j = 0;
+         j < sizeof(consumer_candidates) / sizeof(consumer_candidates[0]);
+         j++) {
+      int candidate_consumer = consumer_candidates[j];
+      if (candidate_consumer < 0 || candidate_consumer >= CPU_SETSIZE ||
+          candidate_consumer == waiter ||
+          candidate_consumer == candidate_helper ||
+          candidate_consumer == RMG_DIAG_COW_OBSERVER_CPU ||
+          !CPU_ISSET(candidate_consumer, allowed))
+        continue;
+      __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu,
+                       candidate_helper, __ATOMIC_RELEASE);
+      __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu,
+                       candidate_consumer, __ATOMIC_RELEASE);
+      *helper_cpu = candidate_helper;
+      *consumer_cpu = candidate_consumer;
+      pr_info("RMG_PI_STRICT_DYNAMIC_ROLE_SELECT reuse=0 waiter=%d "
+              "helper=%d consumer=%d observer=%d allowed=%016llx valid=1\n",
+              waiter, candidate_helper, candidate_consumer,
+              RMG_DIAG_COW_OBSERVER_CPU,
+              rmg_diag_strict_affinity_mask64(allowed));
+      return 1;
+    }
+  }
+  __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, -1, __ATOMIC_RELEASE);
+  __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, -1, __ATOMIC_RELEASE);
+  *helper_cpu = -1;
+  *consumer_cpu = -1;
+  pr_warning("RMG_PI_STRICT_DYNAMIC_ROLE_SELECT reuse=0 waiter=%d "
+             "helper=-1 consumer=-1 observer=%d allowed=%016llx valid=0\n",
+             waiter, RMG_DIAG_COW_OBSERVER_CPU,
+             rmg_diag_strict_affinity_mask64(allowed));
+  return 0;
+#elif RMG_PI_DYNAMIC_ROLE_PLACEMENT
   const int waiter = RMG_PI_ROUTE_WAITER_CPU;
   int selected_helper = __atomic_load_n(&rmg_diag_pi_dynamic_helper_cpu,
                                         __ATOMIC_ACQUIRE);
@@ -1058,6 +1151,37 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
       rmg_diag_strict_affinity_mask64(&inherited);
   unsigned long long allowed_bits = allowed_ret == 0
       ? rmg_diag_strict_affinity_mask64(&allowed) : 0;
+  int waiter_cpu = RMG_PI_ROLE_WAITER_CPU;
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+  if (!before_trigger) {
+    static const int waiter_candidates[] = {CORE, CORE - 1, CORE - 2};
+    waiter_cpu = -1;
+    if (allowed_ret == 0) {
+      for (size_t i = 0;
+           i < sizeof(waiter_candidates) / sizeof(waiter_candidates[0]);
+           i++) {
+        int candidate = waiter_candidates[i];
+        if (candidate >= 0 && candidate < CPU_SETSIZE &&
+            CPU_ISSET(candidate, &allowed)) {
+          waiter_cpu = candidate;
+          break;
+        }
+      }
+    }
+    atomic_store_explicit(&rmg_diag_pi_selected_strict_waiter_cpu,
+                          waiter_cpu, memory_order_release);
+    pr_info("RMG_PI_STRICT_DYNAMIC_WAITER phase=%s selected=%d "
+            "allowed=%016llx pass=%d\n",
+            phase ? phase : "unknown", waiter_cpu, allowed_bits,
+            waiter_cpu >= 0);
+  } else {
+    pr_info("RMG_PI_STRICT_DYNAMIC_WAITER phase=%s reuse=%d allowed=%016llx "
+            "still_allowed=%d\n",
+            phase ? phase : "unknown", waiter_cpu, allowed_bits,
+            allowed_ret == 0 && waiter_cpu >= 0 &&
+                waiter_cpu < CPU_SETSIZE && CPU_ISSET(waiter_cpu, &allowed));
+  }
+#endif
   int post_reclaim_role_wait_pass = 1;
   int post_reclaim_role_waited_ms = 0;
 #if defined(RMG_DIAG_PI_POST_RECLAIM_ROLE_WAIT_MS) && \
@@ -1179,7 +1303,7 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
 #endif
 
   struct rmg_diag_role_pin_probe probes[] = {
-      {RMG_PI_ROLE_WAITER_CPU, "preflight_waiter", 0, 0},
+      {waiter_cpu, "preflight_waiter", 0, 0},
 #if !RMG_PI_DYNAMIC_ROLE_PLACEMENT
       {RMG_DIAG_COW_OBSERVER_CPU, "preflight_observer", 0, 0},
 #endif
@@ -1244,7 +1368,7 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
   int selected_roles_in_allowed_mask = allowed_ret == 0;
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   const int restore_role_cpus[] = {
-      RMG_PI_ROLE_WAITER_CPU, helper_cpu, consumer_cpu,
+      waiter_cpu, helper_cpu, consumer_cpu,
       RMG_DIAG_COW_OBSERVER_CPU};
   const int restore_role_used[] = {
       1, 1, 1, !RMG_PI_DYNAMIC_ROLE_PLACEMENT};
@@ -1292,9 +1416,8 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
 #endif
   int passed = allowed_ret == 0 && roles_allowed && role_tests_passed &&
                restored_matches;
-  int waiter_allowed = allowed_ret == 0 && RMG_PI_ROLE_WAITER_CPU >= 0 &&
-      RMG_PI_ROLE_WAITER_CPU < CPU_SETSIZE &&
-      CPU_ISSET(RMG_PI_ROLE_WAITER_CPU, &allowed);
+  int waiter_allowed = allowed_ret == 0 && waiter_cpu >= 0 &&
+      waiter_cpu < CPU_SETSIZE && CPU_ISSET(waiter_cpu, &allowed);
   int observer_allowed = allowed_ret == 0 &&
       RMG_DIAG_COW_OBSERVER_CPU >= 0 &&
       RMG_DIAG_COW_OBSERVER_CPU < CPU_SETSIZE &&
@@ -1313,7 +1436,7 @@ static int rmg_diag_pi_role_preflight(int before_trigger, const char *phase) {
           "post_reclaim_wait_pass=%d roles_allowed=%d pin_tests=%d "
           "restore_match=%d pass=%d\n",
           phase, before_trigger, inherited_bits, allowed_bits, allowed_ret,
-          allowed_errno, RMG_PI_ROLE_WAITER_CPU, waiter_allowed,
+          allowed_errno, waiter_cpu, waiter_allowed,
           RMG_DIAG_COW_OBSERVER_CPU, !RMG_PI_DYNAMIC_ROLE_PLACEMENT,
           observer_allowed, helper_cpu, helper_allowed, consumer_cpu,
           consumer_allowed, role_selection_pass,
@@ -4267,6 +4390,17 @@ int run_exploit(int argc, char **argv) {
   /* Clear route-local state before the dynamic selector stores its tuple.
    * run_main_route_threads() starts the workers without resetting it again. */
   reset_main_route_state();
+
+#if RMG_DIAG_PI_STRICT_DYNAMIC_ROLE_PREFLIGHT
+  if (!rmg_diag_pi_role_preflight(0, "route-boundary")) {
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    rmg_diag_checkpoint("pi-role-route-boundary-stop", 0, ENODEV);
+#endif
+    pr_warning("strict adaptive PI role preflight failed; stopping before "
+               "route workers\n");
+    return 42;
+  }
+#endif
 
 #if RMG_DIAG_PI_WAITER_PIN_EXACT
   /* Page preparation can change this thread's effective affinity. Select

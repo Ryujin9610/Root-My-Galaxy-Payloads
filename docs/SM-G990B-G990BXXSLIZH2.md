@@ -1,6 +1,31 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-10; V42 one-shot result)
+## Latest diagnostic update (2026-12-12; V67 adaptive-role run)
+
+V67 replaced V66's fixed CPU6 waiter with strict dynamic role selection from
+the live `sched_getaffinity()` mask. The one V67 run passed all exact role pin
+checks: it first selected waiter/helper/consumer/observer `5/4/3/0` under mask
+`0xbf`, then selected `6/4/3/0` under mask `0x5f` after the available CPUs
+changed. This resolves V66's early affinity-preflight failure for the masks
+observed in this run.
+
+The bounded readiness route did not establish the required COW signal. It
+recorded zero blocked waiter samples and zero readiness COW calls/successes;
+the route-sanitize PI-futex call timed out, and the final canary scan was
+incomplete with no changed chunks observed. The payload stopped at its
+status-42 safety guard before CFI, physical read/write, root continuation, or
+KernelSU loading. RMG Next's shell remained busy after the native route had
+logged `route done`, so I stopped that single run; no retry was made. The
+phone stayed on the same boot, ADB remained shell UID 2000, SELinux stayed
+Enforcing, and all four checked KernelSU nodes remained absent. See the
+[V67 report](SM-G990B-G990BXXSLIZH2-V67-20261212.md) for hashes, exact log
+evidence, and the local run-record path.
+
+The next step is offline comparison of V67's PI-futex/COW timeline with the
+earlier run that observed a blocked waiter. Keep the newly validated dynamic
+role selection and do not proceed to the disabled root stages.
+
+## Prior diagnostic update (2026-12-10; V42 one-shot result)
 
 One V42 COW-only run through RMG Next combined V41's same-sample first-D WCHAN capture with a traced 16-MiB reclaim stream. All 256 sends returned 65,536 bytes, and the complete 512/512 order-3 canary scan found no mutation. The target waiter again sampled in `D` state with `wchan=do_page_fault`, `gate=1`, `runnable_after_gate=1`, and pselect active before and after the WCHAN read. The mapping changed from file-backed to anonymous, with smaps anonymous memory rising by 4 KiB.
 
