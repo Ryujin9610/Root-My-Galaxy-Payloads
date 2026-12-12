@@ -1,5 +1,20 @@
 # SM-G990B G990BXXSLIZH2 follow-up crash investigation
 
+## Latest status (2026-12-12; V36/V63 reclaim comparison and KernelSU check)
+
+Neither RMG Next run obtained root. V63 reached its COW readiness trigger but
+failed at the CFI write (`EINVAL`) and hit the app's 900-second timeout. V36
+passed CFI write/read, then correctly rejected its reclaim candidate because
+the candidate page had a null slab-cache pointer rather than the expected
+1 KiB pipe cache. The prior successful V36 route had the expected cache
+pointer, passed the gate, and reached temporary UID 0, so root has been
+demonstrated on this exact firmware. Today's route did not reach the custom
+helper or KernelSU load stage. After reboot, KernelSU Manager displayed “Not
+supported” for the non-GKI 5.4.289 kernel; ADB confirmed no loaded `kernelsu`
+module and no `/dev/ksu` or `/proc/ksu`. Repeated Android system-process fatal
+exceptions were seen live after V36, but the saved log did not retain their
+stack. Do not repeat this route unchanged. See the [V36/V63 report](SM-G990B-G990BXXSLIZH2-V36-V63-20261212.md).
+
 ## Latest status (2026-12-11; V63/V64 proc-fallback service trial)
 
 V63 was safely rejected before KASLR because configured waiter CPU5 was not

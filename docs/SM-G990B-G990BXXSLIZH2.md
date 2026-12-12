@@ -1,5 +1,20 @@
 # SM-G990B G990BXXSLIZH2 validation
 
+## Latest diagnostic update (2026-12-12; V36/V63 cache-gate comparison)
+
+Two RMG Next runs failed before root continuation. V63 reached the COW
+readiness trigger but its CFI write returned `EINVAL`, then RMG Next timed it
+out. V36 passed CFI write/read but the controlled pipe reclaim check rejected
+the candidate: its `struct page` slab-cache pointer was zero instead of the
+live 1 KiB pipe cache. An earlier V36 run that reached temporary UID 0 had a
+matching cache pointer and passed this same gate, confirming that the exploit
+has worked on this firmware even though today’s attempt did not. After reboot,
+KernelSU Manager reported “Not supported” for this non-GKI 5.4.289 kernel;
+read-only ADB checks found no `kernelsu` module and no `/dev/ksu` or `/proc/ksu`.
+The proc-fallback service and helper were not invoked. Repeated Android system
+process crashes followed the latest run, without a retained crash stack, so
+the same route should not be repeated unchanged. See the [V36/V63 report](SM-G990B-G990BXXSLIZH2-V36-V63-20261212.md) for logs, hashes, the app screen, and the offline next step.
+
 ## Latest diagnostic update (2026-12-12; V70 readiness-fix run)
 
 V69's durable trace localized the controller hang to `consumer-pin-ready`:
