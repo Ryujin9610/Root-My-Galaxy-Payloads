@@ -14082,3 +14082,12 @@ configured waiter CPU6 was not allowed. CPU6 and CPU7 were recorded as
 isolated; preflight stopped before KASLR or the readiness route. The phone
 did not reboot, remained shell UID 2000 with SELinux Enforcing, and showed no
 KernelSU nodes. Do not rerun V66 unchanged. See the [V66 run report](SM-G990B-G990BXXSLIZH2-V66-20261212.md) for hashes and the install record.
+
+The offline affinity review confirms the `0x3f` mask is consistent with
+Samsung's WALT `sched_getaffinity()` filtering `core_ctl`-isolated CPUs6–7,
+even though `/proc` reports `Cpus_allowed_list=0-7`. A prior V61 run selected
+waiter5/helper4/consumer3/observer0 under the same `0x3f` mask and passed its
+pre-CMP role gate. V61 did not enable the strict entry preflight; a follow-up
+candidate must pass that same adaptive tuple through the strict checks and
+revalidate it at later boundaries. See the V66 report for source references
+and the precise design constraint.
