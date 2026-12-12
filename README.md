@@ -17,7 +17,7 @@ It intentionally does not contain Android application source code.
 
 | Payload | Compatible models | Kernel version | Status |
 | --- | --- | --- | --- |
-| `r9q-G990BXXSLIZH2` | Galaxy S21 FE 5G `SM-G990B` | `5.4.289` | Device-tested Shizuku exploit, KernelSU late-load, and hookless `su` |
+| `r9q-G990BXXSLIZH2` | Galaxy S21 FE 5G `SM-G990B` | `5.4.289` | Shizuku temporary-root exploit device-tested; KernelSU control and hookless `su` unverified |
 | `galaxy-s25-series-2026-06-07` | Galaxy S25, S25+, S25 Edge, and S25 Ultra regional models | `6.6.98` | Device-tested |
 | `e3q-S928USQS6DZF2` | Galaxy S24 Ultra `SM-S928U1` | `6.1.145` | Device-tested |
 | `e3q-S9280ZCS6DZF2` | Galaxy S24 Ultra China `SM-S9280` | `6.1.145` | Device-tested |
@@ -33,6 +33,12 @@ It intentionally does not contain Android application source code.
 The S916B FZG1 profile is shell-only today. Its exact tracefs route works from `adb shell`, but direct app-domain execution is not supported. Root My Galaxy would need to delegate the native runner through an authorized shell bridge such as Shizuku. See [`artifacts/dm2q-S916BXXSAFZG1/README.md`](artifacts/dm2q-S916BXXSAFZG1/README.md).
 
 The S918B FZF5 profile is hardware-verified through the app's Shizuku mode (exploit, KernelSU late-load, granted `su` under enforcing). Its physical-P0 fallback also engages in unprivileged app-domain execution, but rooting without Shizuku is not yet hardware-confirmed. See [`docs/SM-S918B-S918BXXSAFZF5.md`](docs/SM-S918B-S918BXXSAFZF5.md).
+
+For the S21 FE, a prior run reached temporary UID 0, but KernelSU failed to
+register `/dev/ksu` with `-17` (`EEXIST`), and no retained run verifies
+hookless `su -c id`. The latest V70 diagnostic stopped before root. See the
+[G990B validation report](docs/SM-G990B-G990BXXSLIZH2.md) for the current
+status and evidence.
 
 Schema version 3 keeps each exploit and KernelSU artifact once. Its flat
 `models` and `kernelVersions` arrays define runtime compatibility. See
