@@ -21,9 +21,18 @@ Enforcing, and all four checked KernelSU nodes remained absent. See the
 [V67 report](SM-G990B-G990BXXSLIZH2-V67-20261212.md) for hashes, exact log
 evidence, and the local run-record path.
 
-The next step is offline comparison of V67's PI-futex/COW timeline with the
-earlier run that observed a blocked waiter. Keep the newly validated dynamic
-role selection and do not proceed to the disabled root stages.
+Offline comparison with V9b found that its waiter reached `D` with
+`wchan=do_page_fault` about 483 µs into a 1,383-µs first `mprotect`; V67's
+first window was 696 µs and its 22 passive samples all remained `R`. The runs
+also differ in CPU roles, consumer affinity, nice step, observer method, PTE
+region size, and route count, so this does not isolate a cause. Source review
+confirms the `route-sanitize` timeout is expected because the harness holds the
+same PI futex until route cleanup. V67's busy shell is consistent with the
+consumer's yield loop, but its stopped record lacks the thread cleanup marker
+and a post-route TID snapshot. The next step is a bounded thread-lifecycle trace
+before another device attempt. Keep the newly validated dynamic role selection
+and do not proceed to the disabled root stages. See the [V67 offline
+comparison](SM-G990B-G990BXXSLIZH2-V67-20261212.md#offline-comparison-with-the-v9b-blocked-waiter-run).
 
 ## Prior diagnostic update (2026-12-10; V42 one-shot result)
 
