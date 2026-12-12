@@ -14075,3 +14075,10 @@ V66 changes the strict diagnostic helper preference to CPU5 while keeping waiter
 The first post-import UI action used the separate **CVE-2026-43499 Test** Kernel-Check card. The phone rebooted with `ro.boot.bootreason=kernel_panic,bug` and returned on the same firmware/kernel, with SELinux Enforcing and no KSU nodes. No new RMG install record was written and the staged payload remained the earlier V65 hash, so this is not a V66 payload result. The source and existing investigation docs confirm the Kernel-Check card is a separate probe that can reboot the phone. The correct payload path is Home → **Tap to install KernelSU** → exact SM-G990B / kernel 5.4.289 profile → Next → final Confirm.
 
 At this update, V66 was imported and the app was at that final confirmation; the actual V66 payload had not started. See the [V66 report](SM-G990B-G990BXXSLIZH2-V66-20261212.md).
+
+The subsequent one-attempt V66 payload run stopped at strict PI role
+preflight: the payload's effective affinity was `0x3f` (CPUs 0–5), while its
+configured waiter CPU6 was not allowed. CPU6 and CPU7 were recorded as
+isolated; preflight stopped before KASLR or the readiness route. The phone
+did not reboot, remained shell UID 2000 with SELinux Enforcing, and showed no
+KernelSU nodes. Do not rerun V66 unchanged. See the [V66 run report](SM-G990B-G990BXXSLIZH2-V66-20261212.md) for hashes and the install record.
