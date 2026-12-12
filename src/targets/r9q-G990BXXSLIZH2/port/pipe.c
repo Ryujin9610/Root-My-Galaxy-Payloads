@@ -813,7 +813,10 @@ uintptr_t prepare_pipe_buffer_page(void) {
   rmg_diag_checkpoint("pipe-page-parent-handoff", base, child);
 #endif
   if (!base) {
-    pr_error("pipe page child reported a null base pid=%d\n", child);
+    /* Return the missing candidate to the caller. pr_error() exits the
+     * process, which would bypass the CFI owner's guarded failure cleanup. */
+    pr_warning("pipe page child reported a null base pid=%d; returning "
+               "failure to caller\n", child);
   }
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("pipe-parent-drain-close-start", PIPE_DRAIN, child);
