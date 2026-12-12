@@ -1,20 +1,24 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-12; V69 controller stall and V70 fix)
+## Latest diagnostic update (2026-12-12; V70 readiness-fix run)
 
-V69's durable trace localized the apparent hang to the controller's
-`consumer-pin-ready` spin: the consumer had successfully pinned to CPU3 and
-exited, but the readiness flag remained zero while the controller spun on
-CPU6. Source review found no success-path publication when strict role pinning
-was enabled and the optional pre-CMP mask gate was disabled. V70 now publishes
-readiness after that successful pin and retains the controller heartbeat to
-verify the wait returns. Its diagnostic artifact is built and staged on the
-phone with the expected hash. The phone remains healthy, but V70 has not yet
-been imported or run because the laptop's RealVNC Viewer is disconnected and
-computer-use input is returning Windows “Access is denied.” CFI,
-physical read/write, root continuation, KernelSU loading, and partition writes
-remain disabled. See the [V69/V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md)
-for the trace, source fix, artifact hashes, and current blocker.
+V69's durable trace localized the controller hang to `consumer-pin-ready`:
+the consumer had successfully pinned to CPU3, but the flag remained zero.
+Source review found the missing success-path publication. V70 adds it, and the
+run confirmed the controller returned with `consumer_pin=1`, passed strict
+role preflight, and reached `FUTEX_CMP_REQUEUE_PI`. That call returned
+`-1/EDEADLK` (`errno 35`); the waiter later timed out with `ETIMEDOUT`, after
+which the controller completed cleanup. The single guarded attempt failed
+before physical read/write or root continuation. The phone stayed on the same
+boot with SELinux Enforcing and no KernelSU nodes. CFI, physical read/write,
+root continuation, KernelSU loading, and partition writes remain disabled.
+Existing V45/V57 analysis identifies this `EDEADLK` as the intentionally
+constructed owner/waiter lock cycle. The exact LIZH2 kernel image confirms the
+unsafe proxy-waiter cleanup path. V70's abort guard kept the run out of the
+signal/readiness path; do not repeat the same owner-chain attempt. Further
+work stays read-only and compares V70 with the prior positive-requeue V59
+control and rtmutex source audit. See the [V69/V70 report](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md)
+for the build hashes and full trace.
 
 ## Latest diagnostic update (2026-12-12; V68 thread-lifecycle run)
 
