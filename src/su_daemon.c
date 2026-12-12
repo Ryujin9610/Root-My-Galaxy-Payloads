@@ -425,16 +425,32 @@ static int verify_kernelsu_control(void) {
   int handoff_errno = errno;
   int handoff_fd = fd;
   int device_errno = 0;
+  int proc_errno = 0;
+  const char *control_path = "reboot-handoff";
   if (fd < 0) {
     errno = 0;
     fd = open("/dev/ksu", O_RDWR | O_CLOEXEC);
-    device_errno = errno;
+    if (fd >= 0) {
+      control_path = "/dev/ksu";
+    } else {
+      device_errno = errno;
+    }
+  }
+  if (fd < 0) {
+    errno = 0;
+    fd = open("/proc/ksu", O_RDWR | O_CLOEXEC);
+    if (fd >= 0) {
+      control_path = "/proc/ksu";
+    } else {
+      proc_errno = errno;
+    }
   }
   if (fd < 0) {
     dprintf(STDERR_FILENO,
             "late-load: KernelSU driver fd unavailable handoff_rc=%ld "
-            "handoff_errno=%d handoff_fd=%d dev_open_errno=%d\n",
-            handoff_rc, handoff_errno, handoff_fd, device_errno);
+            "handoff_errno=%d handoff_fd=%d dev_open_errno=%d "
+            "proc_open_errno=%d\n",
+            handoff_rc, handoff_errno, handoff_fd, device_errno, proc_errno);
     return 13;
   }
 
@@ -447,15 +463,16 @@ static int verify_kernelsu_control(void) {
       (info.flags & 4U) == 0) {
     dprintf(STDERR_FILENO,
             "late-load: KernelSU control check failed ret=%d errno=%d "
-            "version=%u flags=0x%x\n",
-            ret, saved_errno, info.version, info.flags);
+            "version=%u flags=0x%x path=%s\n",
+            ret, saved_errno, info.version, info.flags, control_path);
     return 14;
   }
 
   dprintf(STDOUT_FILENO,
-          "KernelSU control verified version=%u flags=0x%x "
+          "KernelSU control verified path=%s version=%u flags=0x%x "
           "uapi=%u features=0x%x\n",
-          info.version, info.flags, info.uapi_version, info.features);
+          control_path, info.version, info.flags, info.uapi_version,
+          info.features);
   return 0;
 }
 
@@ -606,6 +623,7 @@ static void ksu_registration_snapshot(char *out, size_t out_size) {
   char sysfs_uevent[256] = "-";
   char proc_misc[96] = "-";
   char dev_node[128] = "-";
+  char proc_node[128] = "-";
   if (sysfs_exists) {
     ssize_t link_size = readlink("/sys/class/misc/ksu", sysfs_link,
                                  sizeof(sysfs_link) - 1);
@@ -628,14 +646,23 @@ static void ksu_registration_snapshot(char *out, size_t out_size) {
   } else {
     snprintf(dev_node, sizeof(dev_node), "absent-errno-%d", errno);
   }
+  if (stat("/proc/ksu", &st) == 0) {
+    snprintf(proc_node, sizeof(proc_node),
+             "ino=%llu,mode=%o,uid=%u,gid=%u",
+             (unsigned long long)st.st_ino,
+             (unsigned int)(st.st_mode & 07777),
+             (unsigned int)st.st_uid, (unsigned int)st.st_gid);
+  } else {
+    snprintf(proc_node, sizeof(proc_node), "absent-errno-%d", errno);
+  }
   snprintf(out, out_size,
-           "sysfs=%d,link=%s,dev=%s,uevent=%s,proc_misc=%s,node=%s",
+           "sysfs=%d,link=%s,dev=%s,uevent=%s,proc_misc=%s,node=%s,proc=%s",
            sysfs_exists, sysfs_link, sysfs_dev, sysfs_uevent, proc_misc,
-           dev_node);
+           dev_node, proc_node);
 }
 
 static void log_ksu_registration_snapshot(const char *event) {
-  char snapshot[768];
+  char snapshot[1024];
   ksu_registration_snapshot(snapshot, sizeof(snapshot));
   dprintf(STDERR_FILENO, "[ksu-watch] event=%s elapsed_ms=0 %s\n",
           event, snapshot);
@@ -655,8 +682,8 @@ static int watch_ksu_registration_state(void) {
   prctl(PR_SET_NAME, "ksu-reg-watch", 0, 0, 0);
 
   unsigned long long started_ms = ksu_registration_monotonic_ms();
-  char previous[768];
-  char current[768];
+  char previous[1024];
+  char current[1024];
   ksu_registration_snapshot(previous, sizeof(previous));
   dprintf(STDERR_FILENO, "[ksu-watch] event=start elapsed_ms=0 %s\n",
           previous);

@@ -146,6 +146,44 @@ the failure. The next useful evidence would be the candidate pair's kernel
 registration messages and a timestamped sample of `/sys/class/misc/ksu`,
 `/proc/misc`, `/dev/ksu`, and `/proc/ksu` around late-load on one clean boot.
 
+## 2026-12-12 offline pair and watcher review
+
+The fallback candidate remains an experimental exact-target pair. Its module
+has the expected `5.4.289-qgki-32192773-abG990BXXSLIZH2` vermagic and the
+`kernelsu` module name. The checked-in patch registers `/proc/ksu` with the
+same `anon_ksu_fops` ioctl operations when `misc_register()` fails, and the
+matching `ksud` source opens `/proc/ksu` only after `/dev/ksu` fails. These
+artifacts are a source/config compatibility match for this firmware, not proof
+that the procfs interface registers or works on-device. Their recorded hashes
+remain the candidate module `e42b03a7403741a586c66efb3a4a25c0e63852ad911ba54afb7778425c158fd3`
+and matching service `1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`.
+
+The current `r9q-G990BXXSLIZH2` entry in `support/targets-v3.json` selects the
+primary `ksud-r9q-G990BXXSLIZH2-kdp` artifact. The fallback was temporarily
+selected for the V63/V64 trial, where RMG downloaded and hash-verified it, but
+the guarded route stopped before KernelSU late-load. Commit `a235ba5` restored
+the current manifest to the primary binary. Earlier retained runs still do
+not establish that this fallback pair registered `/proc/ksu` or completed a
+control ioctl. The V63/V64 history is recorded in
+[`SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md`](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
+Because RMG can retain downloaded metadata, verify the selected service hash
+in the app's run log before any future attempt; the manifest on disk alone
+does not prove which cached artifact the app will use.
+
+The source-only diagnostic update in `src/su_daemon.c` extends the existing
+read-only watcher snapshot with `/proc/ksu` inode, mode, owner, and presence or
+`stat()` errno. The post-load control check now probes the inherited driver FD,
+then `/dev/ksu`, then `/proc/ksu`, and reports the path and both node-open
+errors. The watcher still samples at 1 ms intervals for at most 30 seconds.
+This source change has not been built or exercised on the phone.
+
+No device exploit attempt was made for this review. V36 and V70 both recorded
+`FUTEX_CMP_REQUEUE_PI` failing with `EDEADLK`; the V69/V70 source audit maps
+that failure to a wrong-task waiter cleanup path on this firmware. A repeat
+that continues through CFI, physical read/write, or KernelSU loading is not a
+safe way to validate the fallback. First establish a trigger run whose waiter
+cleanup is understood and which does not take this `EDEADLK` rollback path.
+
 ## Earlier diagnostic checkpoints
 
 The original audit's proposed checkpoints were completed by V36. The results
@@ -160,5 +198,6 @@ are summarized above; retain this list as the historical audit plan:
 
 V36 resolved the first two branches: the module is listed, its init reaches
 stage 14, and the registration log reports `-17` (`EEXIST`). The remaining
-question is which transient `misc/ksu` sysfs object causes that collision; see
-the watcher proposal above.
+question is which transient `misc/ksu` sysfs object causes that collision; the
+updated source watcher also records whether the fallback `/proc/ksu` node
+appears.
