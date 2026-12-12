@@ -2031,33 +2031,56 @@ static int readiness_select_route_helper_core(const cpu_set_t *allowed,
       CPU_ISSET(preferred, allowed) && CPU_ISSET(consumer, allowed))
     return preferred;
 
-  if (consumer < 0 || consumer >= CPU_SETSIZE || consumer == waiter_core ||
-      !CPU_ISSET(consumer, allowed)) {
-    pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=consumer-unavailable "
+  if (waiter_core < 0 || waiter_core >= CPU_SETSIZE ||
+      !CPU_ISSET(waiter_core, allowed)) {
+    pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=waiter-unavailable "
                "waiter=%d helper=%d consumer=%d allowed=%016llx\n",
                waiter_core, preferred, consumer,
                readiness_affinity_mask64(allowed));
     return -1;
   }
 
-  static const int helper_candidates[] = {4, 5, 6};
-  for (size_t i = 0;
-       i < sizeof(helper_candidates) / sizeof(helper_candidates[0]); i++) {
-    int candidate = helper_candidates[i];
-    if (candidate == waiter_core || candidate == consumer ||
-        candidate < 0 || candidate >= CPU_SETSIZE ||
-        !CPU_ISSET(candidate, allowed))
-      continue;
-    __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, candidate,
-                     __ATOMIC_RELEASE);
-    pr_info("RMG_PI_DYNAMIC_ROLE_REFRESH phase=helper-live-mask "
-            "old_helper=%d helper=%d consumer=%d allowed=%016llx\n",
-            preferred, candidate, consumer,
-            readiness_affinity_mask64(allowed));
-    return candidate;
+  if (consumer >= 0 && consumer < CPU_SETSIZE &&
+      preferred >= 0 && preferred < CPU_SETSIZE &&
+      consumer != waiter_core && preferred != waiter_core &&
+      preferred != consumer && CPU_ISSET(consumer, allowed) &&
+      CPU_ISSET(preferred, allowed)) {
+    return preferred;
   }
 
-  pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=no-distinct-cpu "
+  /* The effective mask can change during the controlled reclaim between
+   * readiness attempts. Refresh the pair together: retaining a consumer CPU
+   * that just left the mask makes a still-usable helper look unavailable.
+   * The consumer thread may already be stopped by the COW route; this tuple
+   * only reserves distinct CPUs for the current helper placement. */
+  static const int role_pairs[][2] = {
+      {RMG_PI_ROUTE_HELPER_CPU, RMG_PI_ROUTE_CONSUMER_CPU},
+      {4, 6}, {5, 6}, {4, 5}, {6, 5}, {5, 4}, {6, 4},
+  };
+  for (size_t i = 0; i < sizeof(role_pairs) / sizeof(role_pairs[0]); i++) {
+    int candidate_helper = role_pairs[i][0];
+    int candidate_consumer = role_pairs[i][1];
+    if (candidate_helper < 0 || candidate_helper >= CPU_SETSIZE ||
+        candidate_consumer < 0 || candidate_consumer >= CPU_SETSIZE ||
+        candidate_helper == waiter_core ||
+        candidate_consumer == waiter_core ||
+        candidate_helper == candidate_consumer ||
+        !CPU_ISSET(candidate_helper, allowed) ||
+        !CPU_ISSET(candidate_consumer, allowed))
+      continue;
+    __atomic_store_n(&rmg_diag_pi_dynamic_helper_cpu, candidate_helper,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&rmg_diag_pi_dynamic_consumer_cpu, candidate_consumer,
+                     __ATOMIC_RELEASE);
+    pr_info("RMG_PI_DYNAMIC_ROLE_REFRESH phase=helper-live-mask "
+            "old_helper=%d old_consumer=%d helper=%d consumer=%d "
+            "allowed=%016llx\n",
+            preferred, consumer, candidate_helper, candidate_consumer,
+            readiness_affinity_mask64(allowed));
+    return candidate_helper;
+  }
+
+  pr_warning("RMG_PI_DYNAMIC_ROLE_REFRESH helper-stop=no-distinct-pair "
              "waiter=%d helper=%d consumer=%d allowed=%016llx\n",
              waiter_core, preferred, consumer,
              readiness_affinity_mask64(allowed));

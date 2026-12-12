@@ -14182,3 +14182,8 @@ pre-CMP role gate. V61 did not enable the strict entry preflight; a follow-up
 candidate must pass that same adaptive tuple through the strict checks and
 revalidate it at later boundaries. See the V66 report for source references
 and the precise design constraint.
+### V73/V74 cache gate and dynamic CPU-role refresh (2026-12-12)
+
+V73 stopped after the effective CPU mask changed from `0x6f` to `0x3f`: its helper refresh left the consumer on a disallowed CPU, so the route aborted before the COW trigger. V74 refreshes the helper and consumer as a pair; the phone log confirms `helper=4 consumer=5 pass=1` under `0x3f`. V74's readiness trace recorded a successful COW walk, while its separate pipe checkpoint recorded a cache-identity miss after reclaim (`mm-slab 53 -> 47`, child page base `0`). The exploit exited with status 255 and RMG Next failed at **Running kernel exploit**; KernelSU loading was not reached, `/dev/ksu` and the module were absent, and KernelSU Manager reported **Not supported** for the 5.4.289 QGKI kernel.
+
+A later reboot completed on the same firmware/kernel with boot reason `reboot,rescueparty_by_bootchecker`; the causal link is unknown and ADB could not read `/sys/fs/pstore`. Do not rerun V74 unchanged. The detailed findings, hashes, screenshots, and local logs are in the [V73/V74 report](SM-G990B-G990BXXSLIZH2-V73-V74-20261212.md).
