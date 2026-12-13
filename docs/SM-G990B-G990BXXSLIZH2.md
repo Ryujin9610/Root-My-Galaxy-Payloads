@@ -14339,3 +14339,15 @@ the readback-only artifact unchanged. Review the later CFI write/restore path
 offline before designing another one-shot diagnostic. See the [CFI pointer
 readback report](SM-G990B-G990BXXSLIZH2-cfi-pointer-readback-20261213.md) for
 the build hash, safeguards, screenshots, and stage evidence.
+
+### CPU 6 affinity follow-up build (2026-12-13)
+
+Offline comparison of the positive pointer-readback run with the coordinated
+COW-only run found different effective masks and timings, so CPU placement
+alone cannot explain the difference. A separate COW-only build now prefers
+consumer CPU 6, dynamically falls back to CPU 4 when CPU 6 is unavailable,
+and records the helper's effective affinity and current CPU. It remains
+build-only and still uses the PI requeue path that returned `EDEADLK`; do not
+run it on the phone until an alternate route avoids that kernel risk. The
+[CPU 6 follow-up report](SM-G990B-G990BXXSLIZH2-cpu6-affinity-followup-20261213.md)
+contains the run comparison, build hash, flags, and boundary.

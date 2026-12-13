@@ -1122,6 +1122,9 @@ extern atomic_int route_consumer_role_cpu;
 #ifndef RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
 #define RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE 0
 #endif
+#ifndef RMG_DIAG_COW_HELPER_AFFINITY_TRACE
+#define RMG_DIAG_COW_HELPER_AFFINITY_TRACE 0
+#endif
 #if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
 extern atomic_int route_consumer_role_cpu;
 #endif
@@ -1137,6 +1140,17 @@ extern atomic_int route_consumer_role_cpu;
      !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
      RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
 #error "dynamic COW consumer placement requires the bounded passive COW-only diagnostic"
+#endif
+
+#if RMG_DIAG_COW_HELPER_AFFINITY_TRACE && \
+    (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+     !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
+     !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
+     !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+     !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
+#error "COW helper affinity trace requires the bounded passive COW-only diagnostic"
 #endif
 
 #if RMG_PI_DYNAMIC_ROLE_PLACEMENT

@@ -194,10 +194,9 @@ KernelSU loading. The earlier pointer-readback result remains the strongest
 positive evidence for this port and argues for continuing with the existing
 payload rather than replacing it from scratch.
 
-The next work should stay offline: compare the successful pointer-readback
-trace with the new role and COW evidence, and prepare a role preference that
-uses CPU6 when it is live while falling back to an allowed CPU distinct from
-the helper. Do not launch another owner-chain `EDEADLK` route yet. The
+The offline comparison and CPU6-preferred, helper-affinity-trace build are
+documented in the [CPU6 affinity follow-up](SM-G990B-G990BXXSLIZH2-cpu6-affinity-followup-20261213.md).
+That artifact remains build-only. Do not launch another owner-chain `EDEADLK` route yet. The
 [V69/V70 source comparison](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md) and
 [rtmutex binary audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md)
 document the panic risk in this error path; the current run's survival does

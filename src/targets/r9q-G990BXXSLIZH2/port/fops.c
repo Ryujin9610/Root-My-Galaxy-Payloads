@@ -2582,6 +2582,45 @@ static void *readiness_mmap_lock_thread(void *arg) {
                  atomic_load(&route_waiter_core));
 #endif
 
+#if RMG_DIAG_COW_HELPER_AFFINITY_TRACE
+  int saved_errno = errno;
+  cpu_set_t helper_effective;
+  CPU_ZERO(&helper_effective);
+  errno = 0;
+  int helper_affinity_ret = sched_getaffinity(
+      0, sizeof(helper_effective), &helper_effective);
+  int helper_affinity_errno = helper_affinity_ret == 0 ? 0 : errno;
+  unsigned long long helper_effective_bits = helper_affinity_ret == 0
+      ? readiness_affinity_mask64(&helper_effective) : 0;
+  int helper_affinity_count = 0;
+  if (helper_affinity_ret == 0) {
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++)
+      helper_affinity_count += CPU_ISSET(cpu, &helper_effective) ? 1 : 0;
+  }
+  errno = 0;
+  int helper_current_cpu = sched_getcpu();
+  int helper_current_errno = helper_current_cpu >= 0 ? 0 : errno;
+  int helper_affinity_verified = locker_core >= 0 &&
+      helper_affinity_ret == 0 && helper_affinity_count == 1 &&
+      CPU_ISSET(locker_core, &helper_effective) &&
+      helper_current_cpu == locker_core;
+  char helper_affinity_trace[320];
+  snprintf(helper_affinity_trace, sizeof(helper_affinity_trace),
+           "tid=%d preferred=%d selected=%d affinity=%d/%d "
+           "mask=%016llx count=%d current=%d current_errno=%d verified=%d",
+           (int)syscall(SYS_gettid), RMG_DIAG_COW_HELPER_CPU, locker_core,
+           helper_affinity_ret, helper_affinity_errno,
+           helper_effective_bits, helper_affinity_count, helper_current_cpu,
+           helper_current_errno, helper_affinity_verified);
+  pr_info("RMG_COW_HELPER_AFFINITY %s\n", helper_affinity_trace);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint_text("readiness-mmap-helper-effective-affinity",
+                           (unsigned long long)(unsigned int)ctx->route_attempt,
+                           helper_effective_bits, helper_affinity_trace);
+#endif
+  errno = saved_errno;
+#endif
+
   while (!atomic_load_explicit(&ctx->start, memory_order_acquire))
     __asm__ volatile("yield" ::: "memory");
 
