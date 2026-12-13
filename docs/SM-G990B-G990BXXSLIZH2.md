@@ -14236,3 +14236,18 @@ is correlation only; the captured dump does not identify the opened path or
 prove the trigger. This pre-run panic is not the V40 exploit result. See the
 [V40 cache-gate report](SM-G990B-G990BXXSLIZH2-V40-cache-recheck-20261213.md)
 for hashes, stage evidence, the separate panic, and follow-up analysis.
+
+### V40 order-3 lifetime source review (2026-12-13)
+
+The selected 32 KiB `mm_struct` page is retained through its 34 object
+descriptors, then released before the socket-buffer marker probes. The current
+port already keeps its 192 drain-pipe arrays allocated while it frees the
+matched skb and grows the reclaim pool; this matches the key lifetime ordering
+in the public standalone reference. The remaining identified release-path
+difference is that the port drains the matched socket with `recv()` before
+closing it, while the reference closes the endpoints directly. The V40 trace
+completed the oracle stage but missed the page-specific pipe-cache gate in both
+bounded cycles, so the exact reason for allocator non-reuse remains unknown.
+The recommended next comparison changes only skb release behavior and keeps
+the cache gate and root-disabled guard intact. Details are in the
+[V40 order-3 lifetime review](SM-G990B-G990BXXSLIZH2-V40-cache-recheck-20261213.md#offline-order-3-lifetime-review-2026-12-13).

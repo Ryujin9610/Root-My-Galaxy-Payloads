@@ -136,15 +136,65 @@ entry in /proc/modules.
 The null-candidate cleanup fix is verified on-device. The cache-reclaim
 problem remains: the exact target page did not enter the expected pipe cache
 despite two bounded 768-allocation cycles, while the global slab count
-decreased. The next offline review should focus on the lifetime and release
-ordering of the selected order-3 page and the pipe allocations, then compare
-that sequence with the successful reference ordering. Do not increase the
-spray or reclaim limit without a source-based reason. Keep physical
-read/write, root continuation, and KernelSU loading disabled until the exact
-cache-identity gate passes.
+decreased. The offline source comparison is complete; its ordering findings
+are recorded below. Do not increase the spray or reclaim limit without a
+source-based reason. Keep physical read/write, root continuation, and
+KernelSU loading disabled until the exact cache-identity gate passes.
 
 The “Disable KernelSU modules” setting was enabled for this attempt as
 requested, but module behavior remains untested. KernelSU was not loaded.
+
+## Offline order-3 lifetime review (2026-12-13)
+
+The target allocation is an order-3 `mm_struct` slab: the target profile sets
+`MM_STRUCT_SZ` to `0x3c0`, and `ORDER3_SIZE` is `PAGE_SIZE << 3` (32 KiB), so
+the collector retains all 34 object slots in the selected slab. The selected
+page remains pinned by those target descriptors until
+`release_controlled_mm_slab_page()` closes the first 33, waits one second,
+closes one trigger descriptor from each of 24 trigger groups, then closes the
+last target descriptor. The global `mm_struct` slab count is checked later;
+that count alone cannot identify where this specific page went.
+
+The pipe path precreates its socket pairs, expands the 192 drain pipes to 16
+buffer slots each, releases the controlled `mm_struct` slab, then sends
+distinct markers through up to 512 AF_UNIX stream probes. After a match, this
+port allocates a guard probe, receives the full stream from the matching
+socket, and closes both endpoints. Only then does it grow the reclaim pipe
+pool. The drain pipes stay allocated through skb release and the two reclaim
+cycles. After the cache gate finishes, the child closes its descriptor copies
+immediately before writing the result; the parent closes its copies after it
+reads that handoff.
+There is no drain-array shrink in this path. The earlier comment near the
+drain setup that says the arrays are “shrunk” is stale; the actual code calls
+`alloc_pipe_object()` / `F_SETPIPE_SZ` to grow them.
+
+This matches the key reference lifetime ordering: keep the drain arrays
+allocated, release the marked skb, then grow reclaim pipes. The reference
+source closes both matching socket endpoints directly, without first reading
+the queued stream; this port calls `recv()` to drain it before closing. That
+is the one remaining source-level release-path difference identified here.
+The reference repository README currently claims two consecutive clean-boot
+successes, which remains a repository-owner claim rather than an independently
+verified result. See the [public pipe source](https://github.com/k-o-n-t-o-r/ghostlock-sm-g990b/blob/master/src/pipe.c)
+and [repository README](https://github.com/k-o-n-t-o-r/ghostlock-sm-g990b).
+
+The durable V40 checkpoint records `mmcollect-child-done`, completed probe
+precreation, drain-pipe preparation, and `mm-release-done`, followed by
+`oracle-stage-done`. In this source, that final checkpoint is emitted only
+after the marker probe has matched and the entire stream has been drained; the
+checkpoint does not preserve the probe index. Both 768-allocation reclaim
+cycles then missed the cache gate at 192, 384, 576, and 768 allocations. The
+global slab count passed at 53 to 47, but the final page-specific check still
+returned `page_index=-1`. The diagnostic therefore stopped before marker
+correlation, physical read/write, root continuation, or KernelSU loading.
+
+The source-based next comparison is one change only: close the matched socket
+endpoints directly, matching the reference's skb-release path, while keeping
+the 192 drain pipes alive and preserving the existing cache-identity gate and
+root-disabled diagnostic configuration. Log the matched probe index and the
+release mode. This would test whether the `recv()` release path affects the
+allocator outcome; it is not yet demonstrated as the cause. The module toggle
+cannot explain this run because execution stopped before KernelSU loading.
 
 ## Local evidence
 
