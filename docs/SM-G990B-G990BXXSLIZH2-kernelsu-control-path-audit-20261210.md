@@ -175,7 +175,31 @@ read-only watcher snapshot with `/proc/ksu` inode, mode, owner, and presence or
 `stat()` errno. The post-load control check now probes the inherited driver FD,
 then `/dev/ksu`, then `/proc/ksu`, and reports the path and both node-open
 errors. The watcher still samples at 1 ms intervals for at most 30 seconds.
-This source change has not been built or exercised on the phone.
+The source change was later built offline on 2026-12-13; it has not been
+installed or exercised on the phone.
+
+## 2026-12-13 offline watcher-helper build
+
+The exact-target temporary root helper was built from the current
+`src/su_daemon.c` with Android NDK r27c, target
+`r9q-G990BXXSLIZH2`, and isolated output directory
+`build/ksu-registration-watch-20261213/`.
+
+| Check | Result |
+| --- | --- |
+| Artifact | `cve-2026-43499-root` |
+| SHA-256 | `45c4e2074d1949a0a3d8dc56fecbe27e70a15f60f298939ac0ef527960f4f5f2` |
+| ELF | 64-bit little-endian AArch64 PIE |
+| Android API target | 35 |
+| Static strings | Include the bounded watcher events and `/sys/class/misc/ksu`, `/proc/misc`, `/dev/ksu`, and `/proc/ksu` paths |
+| Device status | Not pushed, installed, or run |
+
+This compiles the helper with the registration watcher and control-path
+diagnostics. It does not test the candidate `/proc/ksu` module/service pair,
+and it does not change the RMG manifest, which still selects the primary pair.
+The live check still requires a successful temporary-root route and a
+KernelSU late-load. Further full-route attempts remain deferred until the
+`EDEADLK` waiter-cleanup risk is addressed or a safer trigger route is found.
 
 No device exploit attempt was made for this review. V36 and V70 both recorded
 `FUTEX_CMP_REQUEUE_PI` failing with `EDEADLK`; the V69/V70 source audit maps
