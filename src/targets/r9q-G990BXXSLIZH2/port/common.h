@@ -1119,6 +1119,22 @@ extern atomic_int route_consumer_role_cpu;
 #ifndef RMG_DIAG_COW_OBSERVER_CPU
 #define RMG_DIAG_COW_OBSERVER_CPU 0
 #endif
+#ifndef RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
+#define RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE 0
+#endif
+
+#if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE && \
+    (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+     !defined(RMG_DIAG_COW_ONLY) || !RMG_DIAG_COW_ONLY || \
+     !defined(RMG_DIAG_COW_TRACE) || !RMG_DIAG_COW_TRACE || \
+     !defined(RMG_DIAG_PASSIVE_COW_OBSERVER) || \
+     !RMG_DIAG_PASSIVE_COW_OBSERVER || \
+     !defined(RMG_DIAG_COW_CONSUMER_AFFINITY) || \
+     !RMG_DIAG_COW_CONSUMER_AFFINITY || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT)
+#error "dynamic COW consumer placement requires the bounded passive COW-only diagnostic"
+#endif
 
 #if RMG_PI_DYNAMIC_ROLE_PLACEMENT
 #define RMG_PI_ROLE_WAITER_CPU RMG_PI_ROUTE_WAITER_CPU

@@ -6851,6 +6851,7 @@ int try_cfi_stage(void) {
 #endif
   int fd = -1;
   int cfi_write_attempted = 0;
+  int cfi_diagnostic_stop = 0;
 
 #if RMG_DIAG_CFI_FOPS_PREWRITE_READBACK
   /* Match Candidate C's order: verify the global pointer first, then its
@@ -6951,8 +6952,11 @@ int try_cfi_stage(void) {
       try_fake_fops_slots_readback(&mismatch_mask,
                                    text_addr(NOOP_LLSEEK_CFI)) : 0;
   rmg_diag_checkpoint("cfi-postwrite-slots", slots_ok, mismatch_mask);
+  rmg_diag_checkpoint("cfi-postwrite-readback-stop",
+                      flush_ok && slots_ok, mismatch_mask);
   cfi_last_step = flush_ok && slots_ok ? 46 : 47;
   cfi_last_errno = flush_ok && slots_ok ? 0 : errno;
+  cfi_diagnostic_stop = 1;
   pr_warning("post-CFI fops readback complete flush=%d slots=%d "
              "mismatch=%08x; stopping before pipe preparation and root\n",
              flush_ok, slots_ok, mismatch_mask);
@@ -7164,7 +7168,11 @@ int try_cfi_stage(void) {
 
 fail:
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
-  rmg_diag_checkpoint("cfi-stage-fail", cfi_last_step, cfi_last_errno);
+  if (cfi_diagnostic_stop)
+    rmg_diag_checkpoint("cfi-stage-diagnostic-stop", cfi_last_step,
+                        cfi_last_errno);
+  else
+    rmg_diag_checkpoint("cfi-stage-fail", cfi_last_step, cfi_last_errno);
 #endif
   if (cfi_write_attempted) {
     uint64_t original_fops_fail = data_addr(ASHMEM_FOPS);
@@ -7176,6 +7184,12 @@ fail:
       cfi_restore_ret = configfs_write_once(
           fd, misc_fops_canon, &original_fops_fail,
           sizeof(original_fops_fail));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      int restore_errno = errno;
+      rmg_diag_checkpoint("cfi-global-restore-attempt",
+                          (unsigned long long)(long long)cfi_restore_ret,
+                          restore_errno);
+#endif
       if (cfi_restore_ret == (ssize_t)sizeof(original_fops_fail))
         fops_after = original_fops_fail;
     } else {
@@ -7184,10 +7198,21 @@ fail:
        * swapped global pointer in place. The caller keeps the backing page
        * alive until the required reboot. */
       cfi_restore_ret = -1;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      rmg_diag_checkpoint("cfi-global-restore-skipped",
+                          (unsigned long long)pipebuf_page_base,
+                          (unsigned long long)(long long)pipebuf_pipe_idx);
+#endif
     }
     uint64_t null_owner_fail = 0;
     cfi_owner_ret = configfs_write_once(
         fd, fake_fops, &null_owner_fail, sizeof(null_owner_fail));
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+    int owner_errno = errno;
+    rmg_diag_checkpoint("cfi-owner-cleanup-write",
+                        (unsigned long long)(long long)cfi_owner_ret,
+                        owner_errno);
+#endif
   }
   if (fd >= 0 && close(fd) < 0)
     pr_warning("cfi failure cleanup close fd=%d errno=%d\n", fd, errno);

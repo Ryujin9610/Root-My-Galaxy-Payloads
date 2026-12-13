@@ -2202,11 +2202,94 @@ static int rmg_diag_pin_consumer_with_allowed_affinity(size_t requested,
           (long)syscall(SYS_gettid), widen_ret, widen_errno);
   rmg_diag_log_consumer_affinity("after-widen", requested_core, avoid);
 
+#if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
+  cpu_set_t allowed;
+  CPU_ZERO(&allowed);
+  errno = 0;
+  int allowed_ret = sched_getaffinity(0, sizeof(allowed), &allowed);
+  int allowed_errno = allowed_ret == 0 ? 0 : errno;
+  unsigned long long allowed_bits = allowed_ret == 0
+      ? rmg_diag_consumer_affinity_mask64(&allowed) : 0;
+  int helper_cpu = RMG_DIAG_COW_HELPER_CPU;
+  int observer_cpu = RMG_DIAG_COW_OBSERVER_CPU;
+  int selected_cpu = -1;
+
+  if (widen_ret == 0 && allowed_ret == 0) {
+    /* Prefer the requested role, then the highest live CPU that does not
+     * collide with the waiter, mmap helper, or passive observer. The kernel's
+     * effective affinity mask already excludes isolated CPUs. */
+    for (int pass = -1; pass < 64; pass++) {
+      int candidate = pass < 0 ? requested_core : 63 - pass;
+      if (candidate < 0 || candidate >= CPU_SETSIZE ||
+          candidate == avoid || candidate == helper_cpu ||
+          candidate == observer_cpu || !CPU_ISSET(candidate, &allowed))
+        continue;
+      selected_cpu = candidate;
+      break;
+    }
+  }
+
+  cpu_set_t requested_mask, effective_mask;
+  CPU_ZERO(&requested_mask);
+  CPU_ZERO(&effective_mask);
+  int pin_ret = -1;
+  int pin_errno = allowed_errno ? allowed_errno : ENODEV;
+  int effective_ret = -1;
+  int effective_errno = 0;
+  int current_cpu = -1;
+  int verified = 0;
+  if (selected_cpu >= 0) {
+    CPU_SET(selected_cpu, &requested_mask);
+    errno = 0;
+    pin_ret = sched_setaffinity(0, sizeof(requested_mask), &requested_mask);
+    pin_errno = pin_ret == 0 ? 0 : errno;
+    errno = 0;
+    effective_ret = sched_getaffinity(0, sizeof(effective_mask),
+                                      &effective_mask);
+    effective_errno = effective_ret == 0 ? 0 : errno;
+    current_cpu = sched_getcpu();
+    int effective_count = 0;
+    if (effective_ret == 0) {
+      for (int cpu = 0; cpu < CPU_SETSIZE; cpu++)
+        effective_count += CPU_ISSET(cpu, &effective_mask) ? 1 : 0;
+    }
+    verified = pin_ret == 0 && effective_ret == 0 &&
+        effective_count == 1 && CPU_ISSET(selected_cpu, &effective_mask) &&
+        current_cpu == selected_cpu;
+    if (!verified && pin_errno == 0)
+      pin_errno = effective_errno ? effective_errno : EINVAL;
+  }
+
+  pr_info("COW_CONSUMER_ROLE_SELECT requested=%d waiter=%d helper=%d "
+          "observer=%d allowed=%016llx selected=%d verified=%d "
+          "pin=%d/%d effective=%d/%d current=%d\n",
+          requested_core, avoid, helper_cpu, observer_cpu, allowed_bits,
+          selected_cpu, verified, pin_ret, pin_errno, effective_ret,
+          effective_errno, current_cpu);
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  char role_detail[192];
+  snprintf(role_detail, sizeof(role_detail),
+           "requested=%d,waiter=%d,helper=%d,observer=%d,allowed=%016llx,"
+           "selected=%d,verified=%d,pin=%d/%d,effective=%d/%d,current=%d",
+           requested_core, avoid, helper_cpu, observer_cpu, allowed_bits,
+           selected_cpu, verified, pin_ret, pin_errno, effective_ret,
+           effective_errno, current_cpu);
+  rmg_diag_checkpoint_text("cow-consumer-role-select", selected_cpu,
+                           allowed_bits, role_detail);
+#endif
+  rmg_diag_log_consumer_affinity("after-pin", requested_core, avoid);
+  pr_info("COW_CONSUMER_PIN requested=%d avoid=%d selected=%d verified=%d\n",
+          requested_core, avoid, selected_cpu, verified);
+  if (!verified)
+    errno = pin_errno ? pin_errno : EINVAL;
+  return verified;
+#else
   int pinned = pin_to_core_ex(requested, avoid);
   rmg_diag_log_consumer_affinity("after-pin", requested_core, avoid);
   pr_info("COW_CONSUMER_PIN requested=%d avoid=%d selected=%d\n",
           requested_core, avoid, pinned);
   return pinned;
+#endif
 }
 #endif
 
@@ -4926,6 +5009,18 @@ int run_exploit(int argc, char **argv) {
 #endif
   pr_warning("CFI pointer readback diagnostic stopped; pipe, physical "
              "read/write, and root continuation are disabled\n");
+  return 42;
+#endif
+
+#if defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY && \
+    RMG_DIAG_CFI_FOPS_READBACK_STOP
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("cfi-write-readback-run-stop", cfi_last_step,
+                      cfi_last_errno);
+#endif
+  pr_warning("CFI write/readback diagnostic stopped at step=%d; pipe, "
+             "physical read/write, and root continuation are disabled\n",
+             cfi_last_step);
   return 42;
 #endif
 

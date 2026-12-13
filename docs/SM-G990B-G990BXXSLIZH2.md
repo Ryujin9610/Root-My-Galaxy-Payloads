@@ -1,5 +1,17 @@
 # SM-G990B G990BXXSLIZH2 validation
 
+## Latest diagnostic update (2026-12-13; dynamic COW consumer-role run)
+
+The one-attempt COW-only RMG Next run verified consumer CPU4 under effective
+mask `0x5f`, with distinct waiter/helper/observer roles. The PI requeue still
+returned `EDEADLK`; the monitor saw no blocked waiter, the COW walk made no
+calls, and the route signal remained zero. It failed before CFI, root, or
+KernelSU loading. ADB confirms shell UID 2000, SELinux Enforcing, and no
+KernelSU module or device nodes. The earlier kernel panic that day came from
+RMG Next's separate bundled vulnerability checker, not this imported payload.
+See the [dynamic-role diagnostic report](SM-G990B-G990BXXSLIZH2-dynamic-consumer-role-20261213.md)
+for the exact trace, artifact hash, and next-step guardrails.
+
 ## Latest diagnostic update (2026-12-12; V36/V63 cache-gate comparison)
 
 Two RMG Next runs failed before root continuation. V63 reached the COW

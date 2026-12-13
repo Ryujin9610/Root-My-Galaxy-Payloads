@@ -171,7 +171,9 @@ __attribute__((constructor)) static void load(void) {
 #endif
 #if (defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY) || \
     (defined(RMG_DIAG_CFI_POINTER_READBACK_ONLY) && \
-     RMG_DIAG_CFI_POINTER_READBACK_ONLY)
+     RMG_DIAG_CFI_POINTER_READBACK_ONLY) || \
+    ((defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY) && \
+     RMG_DIAG_CFI_FOPS_READBACK_STOP)
   /* Timing-sensitive diagnostics must never retry on their own. */
   max_attempts = 1;
 #endif
@@ -199,6 +201,12 @@ __attribute__((constructor)) static void load(void) {
   pr_success("validated route controlled_reclaim=on readiness_pause=on "
              "pte_mb=%d diagnostic=cfi-pointer-readback-only "
              "cfi_write_pipe_physrw_root=disabled\n",
+             RMG_DIAG_COW_PTE_MB);
+#elif defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY && \
+    RMG_DIAG_CFI_FOPS_READBACK_STOP
+  pr_success("validated route controlled_reclaim=on readiness_pause=on "
+             "pte_mb=%d diagnostic=cfi-write-readback-only "
+             "cfi_write=on pipe_physrw_root=disabled\n",
              RMG_DIAG_COW_PTE_MB);
 #elif defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) && \
     RMG_DIAG_UCLAMP_TRIGGER_ONLY
