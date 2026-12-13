@@ -14351,3 +14351,8 @@ build-only and still uses the PI requeue path that returned `EDEADLK`; do not
 run it on the phone until an alternate route avoids that kernel risk. The
 [CPU 6 follow-up report](SM-G990B-G990BXXSLIZH2-cpu6-affinity-followup-20261213.md)
 contains the run comparison, build hash, flags, and boundary.
+
+The offline CFI-stage review found that a guarded postwrite readback would
+still use the risky owner-chain trigger and can leave the global fops pointer
+retained until reboot. Do not run that stage until the trigger risk is
+resolved. See the [CFI write/restore review](SM-G990B-G990BXXSLIZH2-cfi-write-restore-review-20261213.md).

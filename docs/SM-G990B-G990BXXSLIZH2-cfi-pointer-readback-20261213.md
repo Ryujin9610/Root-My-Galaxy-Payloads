@@ -112,11 +112,12 @@ stopped before the loader; they do not prove that the prepared service would
 or would not load after root.
 
 Do not rerun this readback-only artifact unchanged; it has already answered
-its question. Before designing a later CFI-write test, review the existing
-write/restore and backing-lifetime path offline, keeping the pipe, physical
-read/write, and root continuation stages disabled. Any such write test should
-remain one-shot and retain durable checkpoints so it can distinguish a
-successful write/restore from another RMG wrapper error.
+its question. The offline review of the CFI write, cleanup, and backing
+lifetime path is in the [CFI write/restore review](SM-G990B-G990BXXSLIZH2-cfi-write-restore-review-20261213.md).
+It found that the guarded write/readback stop can leave the global fops
+pointer redirected and requires a reboot. That candidate still depends on
+the owner-chain `EDEADLK` route, so it remains offline until that trigger risk
+is resolved.
 
 The local build manifest and captured full UI/checkpoint/ancestry logs are in
 `work/payload-source/build/readiness-fops-readback-only-20261213/`.

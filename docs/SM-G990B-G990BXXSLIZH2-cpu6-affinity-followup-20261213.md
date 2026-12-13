@@ -71,8 +71,13 @@ malformed PI waiter state and a kernel panic. COW-only mode prevents later
 root stages, but does not remove that kernel-side risk. Do not treat this
 build as a workaround for `EDEADLK` or as evidence that KernelSU can load.
 
-Continue with offline analysis of an alternate route that avoids the
-owner-chain `EDEADLK` path. The current payload remains the right baseline:
-the pointer-readback run is positive evidence, while the remaining gap is
-downstream and the failure conditions are documented in the
-[rtmutex source audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
+The checked R9Q port has no separate trigger that avoids the owner-chain
+`EDEADLK` path; the pthread and compat waiters enter the same PI futex
+operations, and a positive requeue does not establish the stale waiter state.
+See the [V69/V70 alternate-path review](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md#alternate-entry-path-assessment).
+The current payload remains the right baseline because the pointer-readback
+run is positive evidence. The next safe work is offline review of CFI write
+and cleanup behavior, documented in the
+[CFI write/restore review](SM-G990B-G990BXXSLIZH2-cfi-write-restore-review-20261213.md);
+neither follow-up should run until the trigger risk is resolved. The exact
+failure path is in the [rtmutex source audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md).
