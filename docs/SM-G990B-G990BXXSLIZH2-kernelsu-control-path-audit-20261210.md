@@ -257,3 +257,48 @@ stage 14, and the registration log reports `-17` (`EEXIST`). The remaining
 question is which transient `misc/ksu` sysfs object causes that collision; the
 updated source watcher also records whether the fallback `/proc/ksu` node
 appears.
+
+## 2026-12-13 manifest and service refresh check
+
+The G990B profile was switched in commit `8a659b85b5222fd12dc4e693e855718e0930eb64`
+to the experimental proc-fallback `ksud`. A host-side request to the current
+branch's `support/targets-v3.json` returned HTTP 200 and contained the fallback
+URL and SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`. The
+artifact URL also returned HTTP 200 with the declared size of 4,849,960 bytes;
+the corresponding local artifact has that SHA-256. Thus the current fork
+manifest and artifact are reachable, but this does not prove that RMG Next has
+refreshed its cached profile.
+
+The phone's install receipt still names source commit
+`a3c7be7ca2d3aee469d3d054a8fa9bb53ca69012` and the primary service URL/hash
+`bafc40f0166418ec7564578d9f181083b33db6ae9815095a3cf67eba7ba551e9`. The
+app-private file `ksud-s25u-kdp` hashes to that same primary-service digest.
+Its latest catalog log entry was at 19:51, before the fallback selection
+commit at 20:38 CET. The recorded HTTP 404 warnings were earlier still, so they
+do not establish a failure to fetch the current manifest. The app must refresh
+the catalog after the commit before the fallback service can be selected.
+
+The current local app payload remains the COW-only build, SHA-256
+`cae321a516ec44d7dd7709a4345ac9dc429193a40179e0b0c2471944d6fe393c`. A
+separate load-only build is available at
+`build/rmg-load-only-r9q-20261125/rmg-load-only-app.so`, SHA-256
+`e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`. Source
+inspection confirms its constructor exits with code 42 before profile setup,
+supervisor creation, or `run_exploit()`; its retained device checkpoint shows
+that it reached the intentional exit on the earlier diagnostic run. It has not
+been run again during this check.
+
+Read-only ADB still identifies Android 16 fingerprint
+`samsung/r9qxeea/r9q:16/BP2A.250605.031.A3/G990BXXSLIZH2:user/release-keys` and
+kernel `5.4.289-qgki-32192773-abG990BXXSLIZH2`. The shell sees no `kernelsu`
+entry in `/proc/modules` and no `/dev/ksu`, `/proc/ksu`, or
+`/sys/class/misc/ksu`. No module load or exploit attempt was made during this
+check.
+
+Next safe sequence: refresh RMG Next's support catalog; stage the load-only
+diagnostic and confirm the service hash is the fallback digest above; then
+restore the COW-only payload. This confirms service selection and preparation
+without exercising KernelSU registration or the risky futex route. A later
+control-path test still needs a trigger route that avoids the observed
+`FUTEX_CMP_REQUEUE_PI` `EDEADLK` cleanup hazard.
