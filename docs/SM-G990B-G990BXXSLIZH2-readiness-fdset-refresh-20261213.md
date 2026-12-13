@@ -61,6 +61,34 @@ Because the child failed before marker correlation, the cache-table recheck
 did not run. This attempt provides no cache-gate result and no physical
 read/write proof. Root continuation and the KernelSU loader were not reached.
 
+### Offline comparison with earlier full-group scans
+
+The run-history contains two distinct controlled-mm collections in this same
+attempt. The earlier controlled-reclaim collection reached 34/34 slots on
+attempt 184, then reported `controlled reclaim optional guard fd=-1`; it did
+not have a buddy guard. The later pipe-child collection is the one that failed:
+one candidate reached 32/34 at attempt 87, but no candidate reached 34/34
+before the 192-pass bound. The durable checkpoints agree: the first scan ended
+with `a=22, b=1` (22 candidate slab bases, full group selected), while the
+pipe-child scan ended with `a=32, b=0` (32 candidate bases, no full group).
+Here `a` is the number of candidate bases and `b` is the selected-group flag;
+`a=32` does not mean a group had 32 objects.
+
+The older V36 run-history contains two separate 34/34 completion events, at
+attempts 42 and 75. Its run then stopped later in pipe preparation and suffered
+a configfs hardened-usercopy panic; those completions show that full groups
+were observed, not that the old artifact was safe or that the later pipe path
+worked. The current run likewise proves that at least one collection in its
+pipeline can fill a group. The failure is specific to the later pipe-child
+collection under its allocator state.
+
+The current artifact did not emit the final occupancy histogram or per-group
+slot counts. Both existing trace options are disabled by default in
+`port/common.h`. The attempt records show a 32/34 milestone for one base, but
+not whether its last two slots were missed, duplicated, or displaced before
+the scan ended. This evidence does not justify increasing the 192-pass limit
+or changing the allocator strategy.
+
 ## KernelSU and device status
 
 RMG Next reported KernelSU **Not loaded**. `adb shell id` remained
@@ -76,11 +104,14 @@ device. The phone stayed connected and did not reboot during the run.
 
 ## Next step
 
-Keep the per-page fdset rebuild and fail-closed preflight. Investigate the
-pipe child’s 192-pass collection scan and why it accumulated 32 partial
-groups without a full 34-object group. Compare its occupancy and timing with
-previous runs that found a complete group. Do not label this run a cache-gate
-miss or rerun the same artifact unchanged.
+Keep the per-page fdset rebuild and fail-closed preflight. For the next
+diagnostic build, enable `RMG_DIAG_MM_SCAN_OCCUPANCY_TRACE` and
+`RMG_DIAG_MM_SCAN_GROUP_OCCUPANCY_TRACE` with durable checkpoints, and label
+the caller for each collection. Keep the 192-pass bound and all physical
+read/write, root-continuation, and KernelSU-load paths disabled. This will
+record the final occupancy of each candidate slab for both collector calls,
+so the next change can address the observed miss without guessing. Do not
+label this run a cache-gate miss or rerun the same artifact unchanged.
 
 The build manifest, flags, full RMG Next history, and checkpoint log are in
 the local workspace under

@@ -14285,10 +14285,14 @@ mismatch mask. The post-gate runnable sample came before the D-state sample,
 and the final recheck confirmed `pselect` remained active; the route reached
 the COW and CFI diagnostics.
 
-The run then failed in the pipe-page child: after 192 collection passes it
-had 32 candidate groups but no complete 34-object `mm_struct` group.
+The run’s earlier controlled-reclaim collection did fill a 34-object group
+at attempt 184, but the later pipe-page child failed after its 192-pass scan:
+one candidate reached 32/34 at attempt 87, and no complete group was selected.
+The durable counters show 32 candidate slab bases, not 32 objects in one
+group.
 RMG Next returned code 255 at **Running kernel exploit**. The cache recheck,
 physical read/write proof, root continuation, and KernelSU loading were not
 reached. RMG Next still reported KernelSU not loaded, `/dev/ksu` was absent,
 and KernelSU Manager v3.3.0 reported the QGKI 5.4.289 kernel as unsupported.
-See the [refreshed fdset run report](SM-G990B-G990BXXSLIZH2-readiness-fdset-refresh-20261213.md).
+The next diagnostic should record final per-slab occupancy for both collector
+calls without raising the scan bound. See the [refreshed fdset run report](SM-G990B-G990BXXSLIZH2-readiness-fdset-refresh-20261213.md).
