@@ -41,8 +41,9 @@ the dequeue, blocked-on clear, or chain-walk task. This establishes that the
 exact firmware image, not just the source archive, contains the pre-fix
 implementation.
 
-This matches upstream commit 3bfdc63936dd. Android common carries the same fix
-in its [backport 74b647b4](https://android.googlesource.com/kernel/common/+/74b647b4ebe32249d96e79609aa152b85a07039b), which changes `remove_waiter()` to hold
+This is the vulnerable pre-fix behavior addressed by upstream commit
+3bfdc63936dd. Android common carries the same fix in its
+[backport 74b647b4](https://android.googlesource.com/kernel/common/+/74b647b4ebe32249d96e79609aa152b85a07039b), which changes `remove_waiter()` to hold
 `waiter->task->pi_lock`, clear `waiter->task->pi_blocked_on`, and pass `waiter->task`
 to the priority-chain walk. The Linux CVE record assigns this defect
 [CVE-2026-43499](https://www.cve.org/CVERecord?id=CVE-2026-43499) and describes

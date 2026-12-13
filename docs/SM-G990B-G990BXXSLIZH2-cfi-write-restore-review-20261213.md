@@ -67,10 +67,11 @@ readback run and the CPU6-preferred COW build still use the owner-chain
 audit links that cleanup path to the observed rtmutex panic. A downstream
 stop cannot undo state damaged inside the futex syscall.
 
-The next work should remain offline: identify a trigger revision or firmware
-whose PI cleanup avoids the wrong-task waiter removal, then re-review this
-bounded CFI stop and its reboot requirement before considering any device
-attempt. The current payload remains useful as a baseline because the
-pointer-readback result is positive evidence; the available evidence does
-not support switching to a positive requeue or the compat waiter as a safe
-substitute.
+The next work should remain offline. The
+[fix comparison](SM-G990B-G990BXXSLIZH2-rtmutex-fix-comparison-20261213.md)
+confirms that the upstream cleanup fix removes the vulnerable state this
+payload needs; the positive-requeue and compat paths do not preserve it. A
+different trigger/vulnerability design is required before another phone
+attempt. The current payload remains a useful baseline because its
+pointer-readback result is positive evidence, while this CFI stop's reboot
+requirement is now documented.

@@ -14354,5 +14354,8 @@ contains the run comparison, build hash, flags, and boundary.
 
 The offline CFI-stage review found that a guarded postwrite readback would
 still use the risky owner-chain trigger and can leave the global fops pointer
-retained until reboot. Do not run that stage until the trigger risk is
-resolved. See the [CFI write/restore review](SM-G990B-G990BXXSLIZH2-cfi-write-restore-review-20261213.md).
+retained until reboot. The fix comparison confirms that a corrected kernel
+would remove this CVE primitive; the current port has no supported trigger
+that preserves it without the owner-chain rollback. Do not run the CFI stage
+on this firmware. See the [CFI write/restore review](SM-G990B-G990BXXSLIZH2-cfi-write-restore-review-20261213.md)
+and [rtmutex fix comparison](SM-G990B-G990BXXSLIZH2-rtmutex-fix-comparison-20261213.md).
