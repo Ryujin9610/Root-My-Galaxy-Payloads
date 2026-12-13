@@ -424,3 +424,101 @@ registration watcher and per-path ioctl errors; the Candidate Q helper only
 emitted the generic `KernelSU driver fd unavailable` line. The observed
 fallback-service hash proves RMG selected the candidate daemon, but the live
 registration result remains unresolved.
+
+## 2026-12-13 instrumented Candidate Q retry
+
+This follow-up resolves the earlier uncertainty about whether the KSU control
+paths appeared during module initialization. RMG Next 0.13+local.af081c2
+(29302758) ran the exact `r9q-G990BXXSLIZH2` profile from source commit
+`33bccb80a1a50dc44637bace7a2cee103d357631`.
+
+The imported app payload was
+`ksu-registration-watched-root-candidate-20261213.so`, SHA-256
+`5db026b6b6411ed62cfe2009c92b67b3b61d89ba2e14dce89c2e363913a7835c`. It used
+the custom root helper at
+`/data/local/tmp/ksu-registration-diagnostic-helper`, SHA-256
+`45c4e2074d1949a0a3d8dc56fecbe27e70a15f60f298939ac0ef527960f4f5f2`. The
+verified proc-fallback `ksud` service remained SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`.
+
+Two runs occurred on the same boot:
+
+| History ID | CET time | Result |
+| --- | --- | --- |
+| `93ff0721-1817-4207-889e-508bf03c4890` | 22:39:40–22:42:18 | Failed before root; code 255 |
+| `166cc33b-5ffa-4cb7-9974-eb662f411fdb` | 22:46:08–22:51:51 | Temporary root and module load succeeded; control-path verification failed |
+
+The first run's second readiness pass reached `blocked=1` and `route_signal=1`,
+but its subsequent CFI write returned `-1/22` (`EINVAL`). The route ended with
+`done=0 root=0`, so that run did not load KernelSU. RMG reported that its
+backing keeper had started. After the app's one-minute wait, the second run
+reached `done=1 root=1`, verified reversible physical read and write with
+restoration, changed the worker UID from `2000` to `0`, and reported
+`Bootstrap root acquired`.
+
+The second run loaded `kernelsu` into `/proc/modules`, then failed at
+**Verifying KernelSU connection**. The registration watcher emitted the same
+empty state before loading, at start, at stop, and after the loader returned:
+
+```text
+[ksu-watch] event=before-loader elapsed_ms=0 sysfs=0,link=-,dev=-,uevent=-,proc_misc=-,node=absent-errno-2,proc=absent-errno-2
+[ksu-watch] event=start elapsed_ms=0 sysfs=0,link=-,dev=-,uevent=-,proc_misc=-,node=absent-errno-2,proc=absent-errno-2
+[ksu-watch] event=stop elapsed_ms=306 sysfs=0,link=-,dev=-,uevent=-,proc_misc=-,node=absent-errno-2,proc=absent-errno-2
+[ksu-watch] event=after-loader elapsed_ms=0 sysfs=0,link=-,dev=-,uevent=-,proc_misc=-,node=absent-errno-2,proc=absent-errno-2
+```
+
+`sysfs=0` means `/sys/class/misc/ksu` did not exist; `proc_misc=-` means the
+watcher found no `ksu` entry in `/proc/misc`. Errno 2 is `ENOENT`: neither
+`/dev/ksu` nor `/proc/ksu` existed. The watcher stopped after 306 ms because
+the loader returned; it did not use its full 30-second limit. The helper also
+reported:
+
+```text
+handoff_rc=-1 handoff_errno=22 handoff_fd=-1 dev_open_errno=2 proc_open_errno=2
+```
+
+Kernel-log capture saw 36 records but matched none of its KSU registration
+patterns. This establishes that the module was listed but no control endpoint
+was available during or immediately after the load. It does not identify a
+specific `misc_register()` or `proc_create()` failure.
+
+RMG's final diagnostic said:
+
+```text
+native probe yes; su through Shizuku no; helper printed 7 line(s) without a control report; module list reports kernelsu
+```
+
+An ADB `su -c id` check also returned `su: inaccessible or not found`.
+KernelSU Manager v3.3.0 (32601-2) displayed **Niet ondersteund** and stated
+that it supports only GKI kernels. It showed kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`, device Samsung Galaxy S21 FE 5G, and
+SELinux **Permissief**. The screenshot is
+[`SM-G990B-G990BXXSLIZH2-KSU-manager-instrumented-run-20261213.png`](SM-G990B-G990BXXSLIZH2-KSU-manager-instrumented-run-20261213.png).
+
+RMG also logged `Couldn't set partitions to read-only`. No partition image was
+flashed or written during this investigation, but the app did not confirm its
+read-only guard. The exploit had made SELinux permissive and retained backing
+pages, so the phone was rebooted. It returned with the same Android 16
+fingerprint and kernel, a new boot ID
+`e85e06ec-f59c-4ead-aac3-2bea87acb314`, SELinux **Enforcing**, no `kernelsu`
+module, and none of `/dev/ksu`, `/proc/ksu`, or `/sys/class/misc/ksu`.
+
+### Interpretation
+
+This confirms that the exploit can reach temporary UID 0 and insert the
+KernelSU module on this firmware. The remaining failure is the control-path
+registration/handshake after insertion. The current evidence narrows the
+symptom to no `/sys/class/misc/ksu` directory, no `ksu` entry in `/proc/misc`,
+no `/dev/ksu` or `/proc/ksu`, and an `EINVAL` control handoff, but it does not
+prove which kernel registration call failed. The manager's GKI-only warning is
+consistent with this 5.4 QGKI build being unsupported by that manager version;
+it is not evidence that the inserted module successfully registered a usable
+driver.
+
+A retry on the same boot would not rerun module initialization because the
+module is already loaded. The next useful step is an offline source/config
+comparison of the exact proc-fallback `.ko` and `ksud` build against the
+module's init and registration code, focusing on why the loader returns
+`EINVAL` while leaving no registered endpoint. For another phone run, first
+verify that the partition read-only guard is working; do not repeat the same
+payload/service pair without a code or configuration change.
