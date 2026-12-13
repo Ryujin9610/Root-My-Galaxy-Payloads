@@ -355,3 +355,32 @@ is selected and verified by RMG Next. The remaining blocker is reaching
 temporary root and loading the module. Further full-route attempts remain
 deferred until the `FUTEX_CMP_REQUEUE_PI` `EDEADLK` waiter-cleanup hazard is
 addressed or a safer trigger route is established.
+
+## 2026-12-13 proc-fallback offline compatibility check
+
+The exact G990B config has `CONFIG_PROC_FS=y`. Its matching
+`G990BXXSLIZH2.Module.symvers.gz` exports `proc_create` (CRC `0x0355f688`)
+and `proc_remove` (CRC `0xe797d105`), along with `misc_register` and
+`misc_deregister`. The proc-fallback patch calls
+`proc_create("ksu", 0666, NULL, &anon_ksu_fops)` only after
+`misc_register()` fails, and removes that proc entry at module exit. The
+matching `ksud` tries its inherited driver FD first, then `/dev/ksu`, then
+`/proc/ksu`; both node paths use the same `GET_INFO` ioctl request and check
+the returned KernelSU version and required flags.
+
+The local candidate artifacts still match the profile declaration:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `android16-5.4_kernelsu-r9q-G990BXXSLIZH2-kdp-proc-fallback-candidate.ko` | `e42b03a7403741a586c66efb3a4a25c0e63852ad911ba54afb7778425c158fd3` |
+| `ksud-r9q-G990BXXSLIZH2-kdp-proc-fallback-candidate` | `1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77` |
+
+This verifies the offline config, symbol, endpoint, and ioctl wiring; no
+source-level mismatch was found in the fallback path. It does not show whether
+`proc_create()` succeeds on-device, whether SELinux permits the helper to open
+the node, or whether the ioctl succeeds after module initialization. The
+2026-12-13 load-only run verified the `ksud` service selection but stopped
+before module initialization, so it provides no runtime evidence for those
+questions. A live result still requires a successful root/module-load route;
+the already reviewed alternate-trigger search found no independent safe route,
+and the known `EDEADLK` cleanup path remains unsuitable for another attempt.
