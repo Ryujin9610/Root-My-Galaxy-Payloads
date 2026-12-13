@@ -5376,6 +5376,33 @@ void do_readiness_pause_route(void) {
                           retry_waiter_core);
 #endif
 #endif
+      /* Refresh the userspace fd matrix for this page's randomized kernel
+       * pointer bitmaps. The initial matrix was prepared before attempt 1;
+       * reusing it after page refresh can leave a newly-set fd backed by the
+       * read-only /dev/null reservation and make select fail with EBADF. */
+      if (!prepare_route_craft()) {
+        int craft_errno = errno ? errno : EIO;
+        cfi_last_step = 50;
+        cfi_last_errno = craft_errno;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+        rmg_diag_checkpoint("readiness-retry-craft-failed", route_attempt,
+                            craft_errno);
+#endif
+        pr_warning("route craft rebuild failed after page refresh attempt=%d "
+                   "errno=%d; skipping this route attempt\n",
+                   route_attempt, craft_errno);
+        route_pi_sanitize();
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+        rmg_diag_checkpoint("readiness-attempt-end", route_attempt, 0);
+        rmg_diag_checkpoint("readiness-attempt-status", cfi_last_step,
+                            cfi_last_errno);
+#endif
+        continue;
+      }
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+      rmg_diag_checkpoint("readiness-retry-craft-ready", route_attempt,
+                          page_base);
+#endif
     }
 
     atomic_store(&consumer_calls, 0);
@@ -5439,14 +5466,28 @@ void do_readiness_pause_route(void) {
       memcpy(&w3, (char *)&test_out + 3*8, 8);
       uint64_t expected_w3 =
           (uint64_t)(page_base + LOCK_OFF + 0x100);
-      char dm[256];
+      int expected_ready_count =
+          __builtin_popcountll((unsigned long long)fake_task) +
+          __builtin_popcountll((unsigned long long)fake_lock) +
+          __builtin_popcountll((unsigned long long)expected_w3);
+      unsigned int preflight_mismatch_mask =
+          (w1 != (uint64_t)fake_task ? 1U : 0U) |
+          (w2 != (uint64_t)fake_lock ? 2U : 0U) |
+          (w3 != expected_w3 ? 4U : 0U);
+      int preflight_valid = test_ret >= 0 &&
+                            test_ret == expected_ready_count &&
+                            test_errno == 0 &&
+                            preflight_mismatch_mask == 0;
+      char dm[384];
       int dn = snprintf(dm, sizeof(dm),
           "[SPRAY-DBG] test select ret=%d w1=%016llx w2=%016llx w3=%016llx\n"
-          "            want task=%016llx lock=%016llx prio=%016llx errno=%d\n",
+          "            want task=%016llx lock=%016llx prio=%016llx errno=%d "
+          "expected_ret=%d mismatch=%x valid=%d\n",
           test_ret, (unsigned long long)w1, (unsigned long long)w2,
           (unsigned long long)w3,
           (unsigned long long)fake_task, (unsigned long long)fake_lock,
-          (unsigned long long)expected_w3, test_errno);
+          (unsigned long long)expected_w3, test_errno, expected_ready_count,
+          preflight_mismatch_mask, preflight_valid);
       syscall(SYS_write, 2, dm, dn);
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
       rmg_diag_checkpoint("fdset-preflight-ret-errno",
@@ -5457,6 +5498,11 @@ void do_readiness_pause_route(void) {
                           (unsigned long long)fake_task);
       rmg_diag_checkpoint("fdset-preflight-want-lock-prio",
                           (unsigned long long)fake_lock, expected_w3);
+      rmg_diag_checkpoint("fdset-preflight-validation",
+                          preflight_valid, preflight_mismatch_mask);
+      rmg_diag_checkpoint("fdset-preflight-ready-count",
+                          (unsigned long long)(long long)test_ret,
+                          (unsigned long long)expected_ready_count);
 #endif
 #if defined(RMG_DIAG_FDSET_PREFLIGHT_ONLY) && \
     RMG_DIAG_FDSET_PREFLIGHT_ONLY
@@ -5469,6 +5515,27 @@ void do_readiness_pause_route(void) {
       pr_info("fdset preflight stopped before COW and scheduler stages\n");
       return;
 #endif
+      if (!preflight_valid) {
+        int preflight_error = test_ret < 0 ? test_errno : EPROTO;
+        cfi_last_step = 51;
+        cfi_last_errno = preflight_error;
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+        rmg_diag_checkpoint("fdset-preflight-rejected",
+                            (unsigned long long)(long long)test_ret,
+                            (unsigned long long)preflight_error);
+#endif
+        pr_warning("fdset preflight rejected attempt=%d ret=%d errno=%d "
+                   "expected=%d mismatch=%x; skipping COW route\n",
+                   route_attempt, test_ret, preflight_error,
+                   expected_ready_count, preflight_mismatch_mask);
+        route_pi_sanitize();
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+        rmg_diag_checkpoint("readiness-attempt-end", route_attempt, 0);
+        rmg_diag_checkpoint("readiness-attempt-status", cfi_last_step,
+                            cfi_last_errno);
+#endif
+        continue;
+      }
     }
 
     int cow_fd = -1;
