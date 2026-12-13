@@ -1,5 +1,15 @@
 # SM-G990B G990BXXSLIZH2 validation
 
+## Peer-port comparison (2026-12-13)
+
+The exact-target GhostLock repository reports temporary UID-0 success on two
+clean boots and uses the same core readiness/COW route and principal LIZH2
+target constants as this payload. Its public artifacts do not establish that
+KernelSU or `/dev/ksu` worked. The other RMG 5.4.289 profiles and forks found
+were unverified or target different firmware. See the [peer-port comparison](SM-G990B-G990BXXSLIZH2-peer-port-comparison-20261213.md)
+for source/config comparisons, limitations, and the suggested next full-route
+comparison.
+
 ## Latest diagnostic update (2026-12-13; coordinated dynamic-role COW-only follow-up)
 
 The initial dynamic-role run selected consumer and readiness helper on CPU4
