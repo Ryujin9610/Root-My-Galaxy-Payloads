@@ -14251,3 +14251,22 @@ bounded cycles, so the exact reason for allocator non-reuse remains unknown.
 The recommended next comparison changes only skb release behavior and keeps
 the cache gate and root-disabled guard intact. Details are in the
 [V40 order-3 lifetime review](SM-G990B-G990BXXSLIZH2-V40-cache-recheck-20261213.md#offline-order-3-lifetime-review-2026-12-13).
+
+### Order-3 direct-close diagnostic attempt (2026-12-13)
+
+The direct-close candidate was imported into RMG Next with a matching SHA-256,
+but its one run ended with code 255 before CFI and the pipe oracle. All three
+readiness attempts ended with `blocked=0`, `calls=0`, `success=0`, and status
+33, despite `overlay=1`; the after-pselect canary peek covered only 501/512
+order-3 pages. There was no `oracle-release-close` or cache-recheck
+checkpoint. The phone did not reboot.
+This run does not evaluate the direct-close change or report a cache-gate
+miss. KernelSU Manager still reported “Niet ondersteund” for the QGKI 5.4.289
+kernel, and `/dev/ksu` was absent because the loader stage was never reached.
+The next step is to review the status-33 readiness exit offline rather than
+repeat the same run. Compared with the immediately preceding V40 run, this
+run had the same pre-requeue role tuple, but its mprotect helper ran on CPU5
+instead of CPU4 and its first pselect/lock interval was longer; attempts 2
+and 3 returned `EBADF`. The V40 run observed one blocked sample and reached
+the pipe cache gate. After this attempt, “Disable KernelSU modules” was turned
+off for future loader attempts. See the [direct-close attempt report](SM-G990B-G990BXXSLIZH2-order3-close-attempt-20261213.md).
