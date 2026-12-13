@@ -201,6 +201,17 @@ The live check still requires a successful temporary-root route and a
 KernelSU late-load. Further full-route attempts remain deferred until the
 `EDEADLK` waiter-cleanup risk is addressed or a safer trigger route is found.
 
+## 2026-12-13 current read-only device state
+
+ADB connected to serial `RFCT415LBWR`. Read-only properties still identify the
+exact Android 16 LIZH2 fingerprint and kernel
+`5.4.289-qgki-32192773-abG990BXXSLIZH2`. ADB runs as `uid=2000(shell)` in
+`u:r:shell:s0`. The shell found no `kernelsu` entry in `/proc/modules` and no
+`/dev/ksu`, `/proc/ksu`, or `/sys/class/misc/ksu` node. Reading `/proc/misc` was
+denied to this shell. No module load or exploit attempt was made for this
+check, so this is a clean post-boot baseline and does not reproduce or explain
+the earlier `misc_register()` `EEXIST` result.
+
 No device exploit attempt was made for this review. V36 and V70 both recorded
 `FUTEX_CMP_REQUEUE_PI` failing with `EDEADLK`; the V69/V70 source audit maps
 that failure to a wrong-task waiter cleanup path on this firmware. A repeat
