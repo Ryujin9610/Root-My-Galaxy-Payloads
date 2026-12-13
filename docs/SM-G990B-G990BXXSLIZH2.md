@@ -15,6 +15,8 @@ full-route owner-chain attempts are deferred because the kernel's `EDEADLK`
 cleanup has a documented panic risk. The bounded KernelSU registration-watcher
 helper now builds offline, but has not been run on the phone; see the [KernelSU control-path
 audit](SM-G990B-G990BXXSLIZH2-kernelsu-control-path-audit-20261210.md#2026-12-13-offline-watcher-helper-build).
+The target manifest now selects the exact-firmware `/proc/ksu` fallback service
+for a future loader check; its runtime control path remains unverified.
 See the [peer-port comparison](SM-G990B-G990BXXSLIZH2-peer-port-comparison-20261213.md)
 for the live app check and exact comparison.
 

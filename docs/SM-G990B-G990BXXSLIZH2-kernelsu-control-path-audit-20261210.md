@@ -158,13 +158,17 @@ that the procfs interface registers or works on-device. Their recorded hashes
 remain the candidate module `e42b03a7403741a586c66efb3a4a25c0e63852ad911ba54afb7778425c158fd3`
 and matching service `1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`.
 
-The current `r9q-G990BXXSLIZH2` entry in `support/targets-v3.json` selects the
-primary `ksud-r9q-G990BXXSLIZH2-kdp` artifact. The fallback was temporarily
-selected for the V63/V64 trial, where RMG downloaded and hash-verified it, but
-the guarded route stopped before KernelSU late-load. Commit `a235ba5` restored
-the current manifest to the primary binary. Earlier retained runs still do
-not establish that this fallback pair registered `/proc/ksu` or completed a
-control ioctl. The V63/V64 history is recorded in
+The current `r9q-G990BXXSLIZH2` entry in `support/targets-v3.json` now selects
+the experimental `ksud-r9q-G990BXXSLIZH2-kdp-proc-fallback-candidate` service
+(SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`). This
+matches the exact-target module that adds `/proc/ksu` on misc-device
+registration failure. Earlier V63/V64 app runs downloaded and verified this
+service, but the guarded route stopped before KernelSU late-load. Those runs
+therefore did not test fallback registration or the ioctl path. Commit
+`a235ba5` previously restored the primary service; the current change
+reselects the fallback for the next G990B loader attempt. The V63/V64 history
+is recorded in
 [`SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md`](SM-G990B-G990BXXSLIZH2-V63-V64-20261211.md).
 Because RMG can retain downloaded metadata, verify the selected service hash
 in the app's run log before any future attempt; the manifest on disk alone
