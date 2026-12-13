@@ -384,3 +384,43 @@ before module initialization, so it provides no runtime evidence for those
 questions. A live result still requires a successful root/module-load route;
 the already reviewed alternate-trigger search found no independent safe route,
 and the known `EDEADLK` cleanup path remains unsuitable for another attempt.
+
+## 2026-12-13 Candidate Q fallback-service runtime attempt
+
+One RMG Next attempt used the previously root-capable Candidate Q app payload
+with the current proc-fallback service. The run started at 22:09:10 and ended
+at 22:14:38 CET under history ID
+`d041b8ed-c15a-40ed-80c5-776845794a6c`. It used source commit
+`a5884a84e1ebae4595813918e420dce6bbc8b236`, local payload SHA-256
+`10f6c9b388dd8722b98d470c012029b2555649e0d3bb20d98ee69918c6774d35`, and
+the verified proc-fallback service SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`.
+
+This run passed the gated reversible physical-RW proof: the trace records
+`done=1 root=1`, successful read/write and restoration, a UID transition
+`2000->0`, and `Bootstrap root acquired`. The `kernelsu` module appeared in
+`/proc/modules` (`kernelsu 131072 ... Live`). RMG then failed at **Verifying
+KernelSU connection**, reporting that the module was present but its control
+device did not answer. The post-run ADB check listed no `/dev/ksu`, `/proc/ksu`,
+or `/sys/class/misc/ksu` entry. The run did not capture a kernel registration
+errno, so it does not distinguish a failed misc registration from a failed
+`/proc/ksu` fallback registration.
+
+KernelSU Manager v3.3.0 reported **Not supported** and said it currently
+supports only GKI kernels. Its screen showed the exact 5.4.289 QGKI build and
+SELinux as **Permissive**; the screenshot is
+[`SM-G990B-G990BXXSLIZH2-KSU-manager-after-proc-fallback-run.png`](SM-G990B-G990BXXSLIZH2-KSU-manager-after-proc-fallback-run.png).
+ADB shell could not restore enforcing (`setenforce 1` returned permission
+denied), so the phone was rebooted. After reboot, Android reported boot
+complete, SELinux **Enforcing**, the same firmware/kernel, and no loaded
+`kernelsu` module. This is a temporary module-load result; it did not establish
+a usable KernelSU control channel or user-facing `su` access. No partition was
+written.
+
+The one attempt reached the module-load milestone, so another run with the same
+already-loaded module on that boot would not rerun its init-time registration.
+The next useful runtime diagnostic needs the current root helper's bounded
+registration watcher and per-path ioctl errors; the Candidate Q helper only
+emitted the generic `KernelSU driver fd unavailable` line. The observed
+fallback-service hash proves RMG selected the candidate daemon, but the live
+registration result remains unresolved.
