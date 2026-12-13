@@ -1,16 +1,27 @@
 # SM-G990B G990BXXSLIZH2 validation
 
-## Latest diagnostic update (2026-12-13; dynamic COW consumer-role run)
+## Latest diagnostic update (2026-12-13; coordinated dynamic-role COW-only follow-up)
 
-The one-attempt COW-only RMG Next run verified consumer CPU4 under effective
-mask `0x5f`, with distinct waiter/helper/observer roles. The PI requeue still
-returned `EDEADLK`; the monitor saw no blocked waiter, the COW walk made no
-calls, and the route signal remained zero. It failed before CFI, root, or
-KernelSU loading. ADB confirms shell UID 2000, SELinux Enforcing, and no
-KernelSU module or device nodes. The earlier kernel panic that day came from
-RMG Next's separate bundled vulnerability checker, not this imported payload.
-See the [dynamic-role diagnostic report](SM-G990B-G990BXXSLIZH2-dynamic-consumer-role-20261213.md)
-for the exact trace, artifact hash, and next-step guardrails.
+The initial dynamic-role run selected consumer and readiness helper on CPU4
+under mask `0x5f`. The follow-up publishes the consumer's verified CPU and
+excludes it from helper selection. Under the follow-up mask `0x3f`, the
+consumer pin was verified on CPU4 and the helper selector chose CPU5; the
+passive observer sampled on CPU1. The helper's post-pin effective mask was not
+captured, so actual helper execution CPU is still unverified. The waiter
+requested CPU6 but fell back to CPU0 because CPUs 6–7 were isolated.
+
+The COW-only run observed a blocked state, a valid overlay check, and a
+file-backed-to-non-file-backed pagemap transition. It intentionally stopped
+before CFI, physical read/write, root continuation, and KernelSU loading; its
+zero generic-consumer calls and code 255 do not establish that the full route
+failed or succeeded. ADB still reports shell UID 2000 and SELinux Enforcing,
+with no KernelSU module or `/dev/ksu` nodes. A prior pointer-readback run on
+this same port matched the expected fops pointer under mask `0x6f`; that
+partial success supports continuing with the existing payload. Further
+owner-chain `EDEADLK` device attempts remain deferred because the existing
+rtmutex audit documents a panic risk. See the [dynamic-role diagnostic
+report](SM-G990B-G990BXXSLIZH2-dynamic-consumer-role-20261213.md) for hashes,
+the linker fix, detailed traces, and screenshot.
 
 ## Latest diagnostic update (2026-12-12; V36/V63 cache-gate comparison)
 

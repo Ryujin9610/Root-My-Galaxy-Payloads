@@ -2097,10 +2097,17 @@ static int readiness_select_route_helper_core(const cpu_set_t *allowed,
 #if defined(RMG_DIAG_PASSIVE_COW_OBSERVER) && RMG_DIAG_PASSIVE_COW_OBSERVER
 static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
                                                 int waiter_core) {
+  int published_consumer_core = -1;
+#if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
+  published_consumer_core = atomic_load_explicit(&route_consumer_role_cpu,
+                                                  memory_order_acquire);
+#endif
 #if RMG_DIAG_PI_DYNAMIC_ROUTE_HELPER
   int selected = __atomic_load_n(&rmg_diag_pi_selected_passive_helper_cpu,
                                   __ATOMIC_ACQUIRE);
   int consumer_core = rmg_diag_pi_consumer_cpu();
+  if (published_consumer_core >= 0)
+    consumer_core = published_consumer_core;
   int observer_core = RMG_DIAG_COW_OBSERVER_CPU;
   if (selected >= 0 && selected < CPU_SETSIZE &&
       selected != waiter_core && selected != consumer_core &&
@@ -2156,6 +2163,8 @@ static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
     RMG_DIAG_PASSIVE_COW_HELPER_CORE >= 0
   int passive_core = RMG_DIAG_PASSIVE_COW_HELPER_CORE;
   int consumer_core = rmg_diag_pi_consumer_cpu();
+  if (published_consumer_core >= 0)
+    consumer_core = published_consumer_core;
   if (passive_core < CPU_SETSIZE && passive_core != waiter_core &&
       passive_core != consumer_core &&
       passive_core != RMG_DIAG_COW_OBSERVER_CPU &&
@@ -2198,11 +2207,13 @@ static int readiness_select_passive_helper_core(const cpu_set_t *allowed,
     RMG_DIAG_PASSIVE_COW_HELPER_CORE >= 0
   int preferred = RMG_DIAG_PASSIVE_COW_HELPER_CORE;
   if (preferred < CPU_SETSIZE && preferred != waiter_core &&
+      preferred != published_consumer_core &&
       CPU_ISSET(preferred, allowed))
     return preferred;
 #endif
   for (int cpu = CPU_SETSIZE - 1; cpu >= 0; cpu--) {
-    if (cpu != waiter_core && CPU_ISSET(cpu, allowed))
+    if (cpu != waiter_core && cpu != published_consumer_core &&
+        CPU_ISSET(cpu, allowed))
       return cpu;
   }
   return -1;

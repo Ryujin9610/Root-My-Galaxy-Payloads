@@ -1122,6 +1122,9 @@ extern atomic_int route_consumer_role_cpu;
 #ifndef RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
 #define RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE 0
 #endif
+#if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
+extern atomic_int route_consumer_role_cpu;
+#endif
 
 #if RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE && \
     (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \

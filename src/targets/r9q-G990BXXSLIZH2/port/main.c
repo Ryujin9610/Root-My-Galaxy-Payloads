@@ -163,7 +163,7 @@ static atomic_int route_consumer_requested_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_int route_consumer_selected_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_int route_consumer_current_cpu = ATOMIC_VAR_INIT(-1);
 static atomic_ullong route_consumer_affinity_mask = ATOMIC_VAR_INIT(0);
-#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES
+#if RMG_DIAG_PI_DYNAMIC_ROUTE_ROLES || RMG_DIAG_COW_DYNAMIC_CONSUMER_ROLE
 atomic_int route_consumer_role_cpu = ATOMIC_VAR_INIT(-1);
 #endif
 int rmg_diag_route_consumer_tid(void) {
@@ -2259,8 +2259,12 @@ static int rmg_diag_pin_consumer_with_allowed_affinity(size_t requested,
     if (!verified && pin_errno == 0)
       pin_errno = effective_errno ? effective_errno : EINVAL;
   }
+  atomic_store_explicit(&route_consumer_role_cpu,
+                        verified ? selected_cpu : -1,
+                        memory_order_release);
 
-  pr_info("COW_CONSUMER_ROLE_SELECT requested=%d waiter=%d helper=%d "
+  pr_info("COW_CONSUMER_ROLE_SELECT requested=%d waiter=%d "
+          "configured_helper=%d "
           "observer=%d allowed=%016llx selected=%d verified=%d "
           "pin=%d/%d effective=%d/%d current=%d\n",
           requested_core, avoid, helper_cpu, observer_cpu, allowed_bits,
@@ -2269,7 +2273,8 @@ static int rmg_diag_pin_consumer_with_allowed_affinity(size_t requested,
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   char role_detail[192];
   snprintf(role_detail, sizeof(role_detail),
-           "requested=%d,waiter=%d,helper=%d,observer=%d,allowed=%016llx,"
+           "requested=%d,waiter=%d,configured_helper=%d,observer=%d,"
+           "allowed=%016llx,"
            "selected=%d,verified=%d,pin=%d/%d,effective=%d/%d,current=%d",
            requested_core, avoid, helper_cpu, observer_cpu, allowed_bits,
            selected_cpu, verified, pin_ret, pin_errno, effective_ret,
