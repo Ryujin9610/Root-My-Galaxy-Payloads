@@ -216,6 +216,23 @@ denied to this shell. No module load or exploit attempt was made for this
 check, so this is a clean post-boot baseline and does not reproduce or explain
 the earlier `misc_register()` `EEXIST` result.
 
+## 2026-12-13 RMG Next service-cache check
+
+The latest retained app run record before the manifest switch is
+`e2390a1b-78f3-4728-8b01-66590b7d2a52`. It records the primary G990B service
+hash `bafc40f0166418ec7564578d9f181083b33db6ae9815095a3cf67eba7ba551e9` and
+stopped at the COW-only exploit stage before root or KernelSU loading. The
+app-private file is named `ksud-s25u-kdp`, but its digest confirms it is the
+primary G990B service, not an S25U binary or the proc-fallback candidate.
+
+The catalog was refreshed after that run, but no new install record shows the
+fallback service downloaded or prepared. The manifest now points to the
+candidate; the next RMG Next run must log service SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77` before a
+later control-path result can be attributed to it. The current read-only ADB
+check found no loaded module, so this is still a preparation/cache distinction,
+not an on-device fallback test.
+
 No device exploit attempt was made for this review. V36 and V70 both recorded
 `FUTEX_CMP_REQUEUE_PI` failing with `EDEADLK`; the V69/V70 source audit maps
 that failure to a wrong-task waiter cleanup path on this firmware. A repeat
