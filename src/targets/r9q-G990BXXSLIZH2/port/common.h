@@ -486,18 +486,23 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
       !RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL))
 #error "pipe drain trace requires durable checkpoints and either the guarded proof-only path or its explicit root-continuation opt-in"
 #endif
+/* Cache-only rechecks are also allowed for the PIPE_PHYSRW_ONLY trace route:
+ * fops.c runs run_pipe_reclaim_diagnostic() and exits through fail cleanup
+ * before scratch physical read/write or root installation. */
 #if RMG_DIAG_PIPE_CACHE_RECHECK && \
     (!RMG_DIAG_PIPE_RECLAIM_TRACE || \
      !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
      !RMG_DIAG_PIPE_AFTER_CFI || \
      ((!defined(RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) || \
        !RMG_DIAG_CFI_PHYSRW_PROOF_ONLY || !RMG_DIAG_PIPE_PHYSRW_ONLY) && \
-      !RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL) || \
+      !RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL && \
+      !(RMG_DIAG_PIPE_PHYSRW_ONLY && RMG_DIAG_PIPE_RECLAIM_TRACE && \
+        !RMG_DIAG_PIPE_PHYSRW_PROOF_AFTER_CORRELATION)) || \
      RMG_DIAG_PIPE_CACHE_RECHECK_INTERVAL_SLABS <= 0 || \
      RMG_DIAG_PIPE_CACHE_RECHECK_MIN_SLABS <= 0 || \
      RMG_DIAG_PIPE_CACHE_RECHECK_CYCLES <= 0 || \
      PIPE_RECLAIM_SLABS < RMG_DIAG_PIPE_CACHE_RECHECK_MIN_SLABS)
-#error "pipe-cache rechecks require durable tracing, a guarded proof-only path or explicit root-continuation opt-in, and a reclaim cap at least as large as the minimum batch count"
+#error "pipe-cache rechecks require durable tracing, a guarded proof-only, cache-only trace, or explicit root-continuation path, and a reclaim cap at least as large as the minimum batch count"
 #endif
 #if defined(RMG_DIAG_PIPE_RECLAIM_AFTER_CFI_ONLY) && \
     RMG_DIAG_PIPE_RECLAIM_AFTER_CFI_ONLY && \

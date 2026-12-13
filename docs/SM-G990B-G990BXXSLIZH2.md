@@ -14210,3 +14210,29 @@ stage did not run, so this attempt does not test the proc-fallback service or
 the module toggle. Do not rerun the imported V36 binary unchanged. See the
 [detailed run report](SM-G990B-G990BXXSLIZH2-V36-proc-fallback-20261212.md)
 and the [V38–V40 source review](SM-G990B-G990BXXSLIZH2-V38-V39-V40-20261210.md).
+
+### V40 cache-gate recheck and null-candidate cleanup (2026-12-13)
+
+The hash-verified V40 cleanup candidate ran once through RMG Next on the exact
+SM-G990B / kernel 5.4.289 profile. Both 768-allocation pipe-reclaim cycles
+missed the expected kmalloc-1k cache identity, even though the runtime and
+canonical cache-table reads completed and the global slab-count gate passed
+(53 to 47). The target order-3 page was therefore not proven to be a reclaimed
+pipe-cache slab. No marker correlation, physical read/write proof, root
+continuation, or KernelSU driver load occurred. RMG Next recorded code 255 at
+the exploit stage, while the new null-candidate path completed guarded cleanup
+through pipe-physrw-only-done. The phone did not reboot during this run.
+
+Afterward RMG Next reported KernelSU not loaded, /dev/ksu was absent, and the
+KernelSU Manager showed “Not supported” for this QGKI 5.4.289 kernel. The
+“Disable KernelSU modules” setting was enabled as requested, but this
+diagnostic does not evaluate that setting because it deliberately stops before
+KernelSU loading.
+
+Separately, the phone panicked before the V40 run, while the local payload was
+being replaced in RMG Next. DropBox retained a truncated SYSTEM_LAST_KMSG with
+try_module_get → misc_open → openat in the fault path. The file-picker timing
+is correlation only; the captured dump does not identify the opened path or
+prove the trigger. This pre-run panic is not the V40 exploit result. See the
+[V40 cache-gate report](SM-G990B-G990BXXSLIZH2-V40-cache-recheck-20261213.md)
+for hashes, stage evidence, the separate panic, and follow-up analysis.

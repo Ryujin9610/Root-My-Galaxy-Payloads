@@ -276,7 +276,8 @@
 #define STRUCT_PAGE_SIZE 0x40
 #define STRUCT_PAGE_COMPOUND_HEAD_OFF 0x08
 #define STRUCT_SLAB_CACHE_OFF 0x18
-#define STRUCT_PAGE_TYPE_OFF 0x30
+/* struct page places _mapcount at 0x30 and page_type at 0x34 on this build. */
+#define STRUCT_PAGE_TYPE_OFF 0x34
 
 /* Unprivileged F_SETPIPE_SZ is capped at 64 KiB on this device: 16
  * pipe_buffer slots -> 640 bytes, rounded to the kmalloc-1k cache. */

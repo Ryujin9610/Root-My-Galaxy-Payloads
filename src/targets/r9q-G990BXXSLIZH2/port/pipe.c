@@ -1813,7 +1813,9 @@ int install_pipe_physrw(int fd) {
  * allowing the physical read/write proof to use the candidate. */
 int run_pipe_reclaim_diagnostic(int fd) {
   if (pipebuf_page_base == 0) {
-    pr_error("pipe reclaim trace has no candidate order-3 page\n");
+    pr_warning("pipe reclaim trace has no candidate order-3 page; "
+               "skipping marker correlation\n");
+    errno = ENODATA;
     return 0;
   }
 
