@@ -1886,8 +1886,8 @@ static int controlled_leak_mm(int cpu_count, uintptr_t hint,
  * The guard is opportunistic: physical buddy pairs are too sparse to require
  * one, so the reclaim spray must also cover buddy-merged higher orders. */
 static int controlled_collect_mm_slab(
-    uintptr_t *base_out, int target_fds[], int *buddy_guard_fd_out,
-    uintptr_t *buddy_base_out) {
+    const char *caller, uintptr_t *base_out, int target_fds[],
+    int *buddy_guard_fd_out, uintptr_t *buddy_base_out) {
   const size_t batch = ORDER3_SIZE / MM_STRUCT_SZ;
   uintptr_t bases[CONTROLLED_RECLAIM_GROUPS] = {0};
   size_t counts[CONTROLLED_RECLAIM_GROUPS] = {0};
@@ -1917,8 +1917,10 @@ static int controlled_collect_mm_slab(
   uint64_t scan_started = mm_diag_now_ms();
 #endif
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint_text("mmcollect-scan-caller", 0, 0, caller);
   rmg_diag_checkpoint("mmcollect-scan-start", 0, 0);
 #endif
+  pr_info("mmcollect caller=%s stage=scan-start\n", caller);
 
   pin_to_core(0);
   for (int attempt = 1;
@@ -2159,7 +2161,11 @@ static int controlled_collect_mm_slab(
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
   rmg_diag_checkpoint("mmcollect-scan-end", group_count,
                       selected != CONTROLLED_RECLAIM_GROUPS);
+  rmg_diag_checkpoint_text("mmcollect-scan-caller-end", group_count,
+                           selected != CONTROLLED_RECLAIM_GROUPS, caller);
 #endif
+  pr_info("mmcollect caller=%s stage=scan-end groups=%zu selected=%d\n",
+          caller, group_count, selected != CONTROLLED_RECLAIM_GROUPS);
   return selected != CONTROLLED_RECLAIM_GROUPS;
 }
 
@@ -2201,11 +2207,11 @@ static void controlled_seed_order3_pages(void) {
 }
 
 int collect_controlled_mm_slab_page(
-    uintptr_t *base_out, int target_fds[], int *buddy_guard_fd_out,
-    uintptr_t *buddy_base_out) {
+    const char *caller, uintptr_t *base_out, int target_fds[],
+    int *buddy_guard_fd_out, uintptr_t *buddy_base_out) {
   controlled_seed_order3_pages();
-  return controlled_collect_mm_slab(
-      base_out, target_fds, buddy_guard_fd_out, buddy_base_out);
+  return controlled_collect_mm_slab(caller, base_out, target_fds,
+                                    buddy_guard_fd_out, buddy_base_out);
 }
 
 #if RMG_DIAG_CONTROLLED_MM_IMMEDIATE_CLOSE
@@ -2691,7 +2697,8 @@ int run_mm_collection_diagnostic(void) {
   for (size_t i = 0; i < batch; i++)
     target_fds[i] = -1;
   int collected = collect_controlled_mm_slab_page(
-      &base, target_fds, &buddy_guard_fd, &buddy_base);
+      "run-mm-collection-diagnostic", &base, target_fds, &buddy_guard_fd,
+      &buddy_base);
 
   size_t retained = 0;
 #if RMG_DIAG_CONTROLLED_MM_RESOURCE_TRACE
@@ -2873,7 +2880,8 @@ static uintptr_t prepare_controlled_kernel_page(int payload_mode) {
   }
   close_controlled_reclaim_retained_fds();
   if (!collect_controlled_mm_slab_page(
-          &base, target_fds, &buddy_guard_fd, &buddy_base)) {
+          "prepare-controlled-kernel-page", &base, target_fds,
+          &buddy_guard_fd, &buddy_base)) {
     pr_warning("controlled mm group collection failed\n");
     return 0;
   }

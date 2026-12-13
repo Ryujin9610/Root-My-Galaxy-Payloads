@@ -347,7 +347,8 @@ static uintptr_t prepare_controlled_pipe_buffer_page_child(void) {
   rmg_diag_checkpoint("mmcollect-child-start", 0, 0);
 #endif
   if (!collect_controlled_mm_slab_page(
-          &base, target_fds, &buddy_guard_fd, &buddy_base)) {
+          "prepare-controlled-pipe-buffer-page-child", &base, target_fds,
+          &buddy_guard_fd, &buddy_base)) {
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
     rmg_diag_checkpoint("mmcollect-child-failed", 0, 0);
 #endif

@@ -1513,8 +1513,8 @@ int prepare_skb_payload(uintptr_t base, int payload_mode);
 uintptr_t prepare_kernel_page(int payload_mode);
 uintptr_t prepare_good_kernel_page(int payload_mode);
 int collect_controlled_mm_slab_page(
-    uintptr_t *base_out, int target_fds[], int *buddy_guard_fd_out,
-    uintptr_t *buddy_base_out);
+    const char *caller, uintptr_t *base_out, int target_fds[],
+    int *buddy_guard_fd_out, uintptr_t *buddy_base_out);
 #if RMG_DIAG_CONTROLLED_MM_TRACE_ACTIVE
 int run_mm_collection_diagnostic(void);
 #endif
