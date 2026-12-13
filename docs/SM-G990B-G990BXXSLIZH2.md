@@ -14276,3 +14276,19 @@ guard without distinguishing an old sleep from the intended waitpoint would
 make the result ambiguous. The direct-close and cache changes remain
 untested. After this attempt, “Disable KernelSU modules” was turned off for
 future loader attempts. See the [direct-close attempt report](SM-G990B-G990BXXSLIZH2-order3-close-attempt-20261213.md).
+
+### Refreshed fdset diagnostic (2026-12-13)
+
+The `9836bdc` build was imported into RMG Next with the matching SHA-256.
+Its refreshed `select()` preflight passed at 115/115 descriptors with a zero
+mismatch mask. The post-gate runnable sample came before the D-state sample,
+and the final recheck confirmed `pselect` remained active; the route reached
+the COW and CFI diagnostics.
+
+The run then failed in the pipe-page child: after 192 collection passes it
+had 32 candidate groups but no complete 34-object `mm_struct` group.
+RMG Next returned code 255 at **Running kernel exploit**. The cache recheck,
+physical read/write proof, root continuation, and KernelSU loading were not
+reached. RMG Next still reported KernelSU not loaded, `/dev/ksu` was absent,
+and KernelSU Manager v3.3.0 reported the QGKI 5.4.289 kernel as unsupported.
+See the [refreshed fdset run report](SM-G990B-G990BXXSLIZH2-readiness-fdset-refresh-20261213.md).
