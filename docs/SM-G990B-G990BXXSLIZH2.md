@@ -5,10 +5,16 @@
 The exact-target GhostLock repository reports temporary UID-0 success on two
 clean boots and uses the same core readiness/COW route and principal LIZH2
 target constants as this payload. Its public artifacts do not establish that
-KernelSU or `/dev/ksu` worked. The other RMG 5.4.289 profiles and forks found
-were unverified or target different firmware. See the [peer-port comparison](SM-G990B-G990BXXSLIZH2-peer-port-comparison-20261213.md)
-for source/config comparisons, limitations, and the suggested next full-route
-comparison.
+KernelSU or `/dev/ksu` worked. RMG's retained V36 full-route log already
+matches its published PTE size, top-level attempt count, and timeout, reached
+temporary UID 0, and then failed KernelSU registration with `EEXIST`. The
+current imported payload is a COW-only diagnostic. GhostLock's configured
+CPU roles differ from the observed RMG V36 roles, but its public run has no
+affinity logs to show
+whether those placements were effective. Further full-route owner-chain
+attempts are deferred because the kernel's `EDEADLK` cleanup has a documented
+panic risk. See the [peer-port comparison](SM-G990B-G990BXXSLIZH2-peer-port-comparison-20261213.md)
+for the live app check and exact comparison.
 
 ## Latest diagnostic update (2026-12-13; coordinated dynamic-role COW-only follow-up)
 

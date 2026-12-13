@@ -18,10 +18,12 @@ reproduced in this review; the README does not include raw run logs.
 Among the other RMG device profiles found on 5.4.289, I found no comparable
 verified success. The S21 FE B2 fork is marked “Testing in progress,” the A73
 port proposal remains unresolved, and the U3 root statement is anecdotal and
-does not identify an RMG payload or method. The evidence supports continuing
-with the current LIZH2 payload and comparing a full, production-route run with
-the exact-target reference. It does not support replacing the payload from
-scratch.
+does not identify an RMG payload or method. The retained RMG V36 full-route
+run is already the closest production-route comparison: it reached temporary
+UID 0, while the current COW-only run cannot answer why GhostLock reports
+success. CPU placement and launch context remain possible reliability
+variables, but GhostLock publishes no logs to compare them. The evidence does
+not support replacing the payload from scratch.
 
 ## Comparison table
 
@@ -73,12 +75,66 @@ selection, and guard paths around the shared route. Those additions can change
 timing and launch behavior, but the code comparison alone does not establish
 that they caused the reliability difference.
 
-The public runner’s 16,384 MiB PTE setting is a concrete configuration
-difference worth recording. The local source defaults `READINESS_PTE_MB` to
-2,048 MiB when unset and allows values up to 16,384 MiB. The public GhostLock
-README does not publish per-stage traces or prove that this setting caused its
-reported success. Treat it as a comparison variable, not a fix already shown
-to work on RMG Next.
+The 16,384 MiB PTE setting is **not** a difference in the full RMG Next route.
+The production RMG app preloader explicitly sets `CONTROLLED_RECLAIM=1`,
+`READINESS_PAUSE=1`, `READINESS_PTE_MB=16384`, one top-level exploit attempt,
+and a 900-second timeout. The retained full-route V36 log records
+`pte_mb=16384`, one top-level attempt, and the same timeout, matching the
+GhostLock runner on those settings. The 2,048 MiB value is only the COW helper's
+fallback if no launcher sets the variable; production RMG does set it.
+
+There is a route-count difference in the historical full RMG build:
+`RMG_DIAG_READINESS_ROUTE_ATTEMPTS=3` allowed up to three readiness-route tries
+inside that one run. GhostLock's public runner sets one top-level exploit
+attempt but does not publish a directly comparable per-route retry count.
+RMG Next used Shizuku to launch the payload, while GhostLock's script uses an
+ADB-shell `LD_PRELOAD` launch. These are comparison variables, but the
+available logs do not establish which one affects reliability.
+
+### Comparison with the retained full RMG V36 run
+
+The current device already has a full-route comparison point. On 2026-12-10,
+RMG Next ran the exact LIZH2 target through its physical read/write and temporary
+root stages. Its validated runtime route settings included
+`controlled_reclaim=on`, `readiness_pause=on`, and `pte_mb=16384`; the log
+records `EXPLOIT_ATTEMPTS=1`, a 900-second timeout, and
+`CMP_REQUEUE_PI ret=-1 errno=35 (EDEADLK=35)`. It reached
+`done=1 root=1 read_ok=1 write_ok=1` and changed the worker UID from 2000 to 0.
+The KernelSU module initialized, but its legacy `/dev/ksu` registration failed
+with `-EEXIST`; the driver control fd could not be opened. See the [V36 run
+record](SM-G990B-G990BXXSLIZH2-V36-20261210.md) and [full RMG history](../build/ksu-kmsg-root-repro-20261210/run-history.log).
+
+| Checkpoint | GhostLock published run | Historical RMG Next V36 | Current imported RMG diagnostic |
+| --- | --- | --- | --- |
+| Target | Exact LIZH2 | Exact LIZH2 | Exact LIZH2 |
+| Launcher | ADB-shell `LD_PRELOAD` | RMG Next via Shizuku | RMG Next via Shizuku |
+| PTE / top-level attempt | 16,384 MiB / 1 | 16,384 MiB / 1 | COW diagnostic build; not the production route |
+| Configured/observed CPU roles | Configured 6/7/5; actual affinity unpublished | Observed 0/5/4 before requeue | Observed 0/4/5; helper mask unavailable |
+| Futex result | No per-stage public log | `EDEADLK` | `EDEADLK` in the diagnostic log |
+| Furthest stage | README claims temporary UID 0 | Temporary UID 0; KernelSU registration `EEXIST` | Stopped before CFI, physical R/W, root, and KernelSU |
+| Evidence quality | README claim; no raw run log | Retained device log and checkpoints | Retained device log and matching artifact hash |
+
+CPU placement is the clearest source-level reliability difference. GhostLock's
+target defines `CORE=6`; its waiter uses that core, the consumer is assigned
+`CORE+1`, and the COW mmap helper prefers `CORE-1`. The V36 RMG run instead
+logged waiter CPU0, consumer CPU5, and helper CPU4 before requeue. In the
+current COW-only run, CPUs6–7 were unavailable, the waiter fell back to CPU0,
+and the consumer/helper selectors chose CPUs4/5. This makes CPU topology a
+reasonable variable to investigate offline, especially because later RMG
+runs also observed CPUs6–7 isolated. It does not establish that CPU placement
+caused GhostLock's claimed success: its repository has no comparable
+per-thread affinity or timing log, and its pinning code may fall back when a
+requested CPU is unavailable. See the [GhostLock target header](https://github.com/k-o-n-t-o-r/ghostlock-sm-g990b/blob/cf473b701c44d27df71d9485f8086407c5b3df9b/src/targets/r9q-G990BXXSLIZH2/target.h), [thread placement definitions](https://github.com/k-o-n-t-o-r/ghostlock-sm-g990b/blob/cf473b701c44d27df71d9485f8086407c5b3df9b/src/common.h), and local [V36 run history](../build/ksu-kmsg-root-repro-20261210/run-history.log).
+
+The current phone's RMG Next package is `0.13+local.af081c2 (29302758)`;
+Shizuku is running, and the app home reports KernelSU **Not loaded**. Its
+currently selected app-private `local-exploit.so` matches the coordinated
+COW-only dynamic-role artifact (SHA-256
+`cae321a516ec44d7dd7709a4345ac9dc429193a40179e0b0c2471944d6fe393c`). The
+latest app log says that run stopped at “Running kernel exploit” with code 255;
+the matching build deliberately stops before the later stages. This does not
+contradict V36's earlier full-route success and is not an apples-to-apples
+comparison with GhostLock's reported full run.
 
 ### Root versus KernelSU evidence
 
@@ -136,24 +192,40 @@ root without GhostLock, but the issue contains no steps, RMG artifact, or run
 logs. It is an unverified lead, not evidence that an RMG port for U3 (or the
 international B model) succeeded.
 
-## Assessment and next comparison
+## Assessment
 
 1. Keep the current LIZH2 payload. The exact-target comparison shows matching
    route concepts and key target constants, and local history already records
    a temporary UID-0 result. Starting over would discard validated work without
    a peer port showing a better method.
-2. When another full attempt is appropriate, compare it with the GhostLock
-   runner’s recorded conditions: clean boot, one attempt, the readiness-pause
-   route, and the exact `READINESS_PTE_MB` value. Record the actual launch path,
-   inherited environment, CPU masks/placements, and last completed stage.
-   Do not treat the 16,384 MiB setting as proven causal.
-3. If RMG Next reaches temporary root, test KernelSU as a separate outcome:
-   capture the Manager status and check the expected control node/channel.
-   Root success alone does not establish a working KernelSU driver.
+2. The retained V36 run already matches GhostLock's target, readiness route,
+   PTE size, top-level attempt count, and timeout, and it reached temporary
+   UID 0. V36 allowed up to three readiness-route tries inside that run;
+   GhostLock publishes no comparable internal retry count. The current COW-only
+   run cannot answer why the exact-target GhostLock README claims two clean
+   runs.
+3. CPU placement is the most concrete remaining source-level difference, but
+   GhostLock's public materials do not disclose the effective masks or actual
+   thread CPUs. Treat it as an unverified reliability variable, not a fix.
+4. Do not replay the owner-chain `EDEADLK` route to gather another full-run
+   sample. The local kernel-source audit identifies a wrong-task
+   `remove_waiter()` cleanup inside the kernel syscall, before a payload-side
+   abort can intervene, and records a prior panic. GhostLock source uses the
+   same `FUTEX_CMP_REQUEUE_PI` owner/waiter cycle; its later PI sanitizer is
+   also present in local RMG and does not undo the kernel rollback that already
+   occurred. The README does not contain logs that could explain why its two
+   attempts completed. See the [rtmutex audit](SM-G990B-G990BXXSLIZH2-rtmutex-source-audit-20261211.md)
+   and [V69/V70 analysis](SM-G990B-G990BXXSLIZH2-V69-V70-20261212.md).
+5. Treat KernelSU as a separate result: V36 reached module initialization, but
+   the legacy `/dev/ksu` registration returned `EEXIST` and no working control
+   interface was verified. The current app's “Not loaded” status is consistent
+   with the diagnostic build not entering the loader stage.
 
-No phone operation or exploit run was performed for this comparison. The public
-results above are repository and issue claims; only the local RMG logs linked
-above are device evidence from this project.
+No new exploit attempt was made for this comparison. The device was checked
+read-only; the current model, firmware, kernel, RMG Next version, Shizuku
+state, and imported artifact hash were confirmed. The public GhostLock results
+remain repository claims; the V36 and current diagnostic results are supported
+by local RMG logs.
 
 ## Sources
 
