@@ -231,6 +231,26 @@ void rmg_diag_thread_affinity_snapshot(const char *role, int route_attempt,
 #ifndef RMG_DIAG_PIPE_PHYSRW_PROOF_AFTER_CORRELATION
 #define RMG_DIAG_PIPE_PHYSRW_PROOF_AFTER_CORRELATION 0
 #endif
+#ifndef RMG_DIAG_CFI_POINTER_READBACK_ONLY
+#define RMG_DIAG_CFI_POINTER_READBACK_ONLY 0
+#endif
+#if RMG_DIAG_CFI_POINTER_READBACK_ONLY && \
+    (!defined(APP_PAYLOAD) || !APP_PAYLOAD || \
+     !defined(RMG_DIAG_DURABLE_LOG) || !RMG_DIAG_DURABLE_LOG || \
+     !defined(RMG_DIAG_READINESS_ROUTE_ATTEMPTS) || \
+     RMG_DIAG_READINESS_ROUTE_ATTEMPTS != 1 || \
+     (defined(RMG_DIAG_CFI_ONLY) && RMG_DIAG_CFI_ONLY) || \
+     (defined(RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) && \
+      RMG_DIAG_CFI_PHYSRW_PROOF_ONLY) || \
+     RMG_DIAG_PIPE_AFTER_CFI || RMG_DIAG_PIPE_AFTER_CFI_CONTINUE || \
+     RMG_DIAG_PIPE_PHYSRW_ONLY || \
+     RMG_DIAG_PIPE_PHYSRW_PROOF_AFTER_CORRELATION || \
+     RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL || \
+     RMG_DIAG_PIPE_CACHE_RECHECK || \
+     (defined(RMG_DIAG_USE_CUSTOM_ROOT_HELPER) && \
+      RMG_DIAG_USE_CUSTOM_ROOT_HELPER))
+#error "CFI pointer readback requires a bounded durable run with all write, pipe, and root continuation stages disabled"
+#endif
 #ifndef RMG_DIAG_URING_FIELD_TRACE
 #define RMG_DIAG_URING_FIELD_TRACE 0
 #endif
@@ -1062,6 +1082,17 @@ extern atomic_int route_consumer_role_cpu;
 #define RMG_DIAG_STRICT_ROLE_PLACEMENT \
   (RMG_DIAG_COW_STRICT_PLACEMENT || RMG_DIAG_PI_STRICT_PLACEMENT || \
    RMG_PI_DYNAMIC_ROLE_PLACEMENT)
+#if RMG_DIAG_CFI_POINTER_READBACK_ONLY && \
+    (RMG_DIAG_PI_STRICT_PLACEMENT || RMG_DIAG_PI_DYNAMIC_BIG_ROLES || \
+     (!RMG_PI_DYNAMIC_ROLE_PLACEMENT && \
+      (RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_HELPER_CPU || \
+       RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_CONSUMER_CPU || \
+       RMG_DIAG_COW_WAITER_CPU == RMG_DIAG_COW_OBSERVER_CPU || \
+       RMG_DIAG_COW_HELPER_CPU == RMG_DIAG_COW_CONSUMER_CPU || \
+       RMG_DIAG_COW_HELPER_CPU == RMG_DIAG_COW_OBSERVER_CPU || \
+       RMG_DIAG_COW_CONSUMER_CPU == RMG_DIAG_COW_OBSERVER_CPU)))
+#error "CFI pointer readback requires dynamic route roles or distinct fixed roles with preflight"
+#endif
 #if RMG_DIAG_PI_ALLOW_ROLE_MASK_RESTORE_DRIFT && \
     (!RMG_DIAG_PI_STRICT_PLACEMENT || !RMG_DIAG_PI_DYNAMIC_BIG_ROLES)
 #error "PI mask-restore drift requires strict dynamic PI roles"

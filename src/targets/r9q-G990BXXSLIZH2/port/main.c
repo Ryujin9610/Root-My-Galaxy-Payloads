@@ -808,7 +808,8 @@ static void rmg_diag_pi_log_boundary_context(const char *phase) {
 }
 #endif
 
-#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
+    RMG_DIAG_CFI_POINTER_READBACK_ONLY
 #if defined(RMG_DIAG_PI_AFFINITY_CONTEXT_TRACE) && \
     RMG_DIAG_PI_AFFINITY_CONTEXT_TRACE
 static unsigned long long rmg_diag_pi_context_mask64(const cpu_set_t *mask) {
@@ -3725,7 +3726,8 @@ void run_main_route_threads(void) {
                                      workers_wait_start_us, 1, 0);
 #endif
 
-#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
+    RMG_DIAG_CFI_POINTER_READBACK_ONLY
 #if RMG_DIAG_PI_CONTROLLER_TRACE
   long long preflight_start_us = rmg_diag_pi_lifecycle_now_us();
   rmg_diag_pi_controller_checkpoint("phase-enter", "pre-requeue-preflight",
@@ -4635,7 +4637,8 @@ int run_exploit(int argc, char **argv) {
   rmg_diag_checkpoint("exploit-entry", getpid(), getuid());
 #endif
 
-#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT
+#if RMG_DIAG_PI_STRICT_PLACEMENT || RMG_PI_DYNAMIC_ROLE_PLACEMENT || \
+    RMG_DIAG_CFI_POINTER_READBACK_ONLY
   if (!rmg_diag_pi_role_preflight(0, "payload-entry")) {
 #if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
     rmg_diag_checkpoint("pi-role-preflight-stop", 0, ENODEV);
@@ -4896,6 +4899,10 @@ int run_exploit(int argc, char **argv) {
   /* This diagnostic must always use the readiness-pause route and must stop
    * before any alternate waiter32 or post-route exploit path. */
   run_main_route_threads();
+#elif RMG_DIAG_CFI_POINTER_READBACK_ONLY
+  /* Keep the readback-only diagnostic on the preflighted readiness route;
+   * never allow WAITER32 to select the alternate route. */
+  run_main_route_threads();
 #elif RMG_DIAG_STRICT_ROLE_PLACEMENT
   run_main_route_threads();
 #else
@@ -4911,6 +4918,16 @@ int run_exploit(int argc, char **argv) {
   /* Do this before diagnostic returns and pipe-child cleanup. A successful
    * route may leave ashmem_misc.fops redirected even when no CFI write ran. */
   retain_route_backing_if_needed();
+
+#if RMG_DIAG_CFI_POINTER_READBACK_ONLY
+#if defined(RMG_DIAG_DURABLE_LOG) && RMG_DIAG_DURABLE_LOG
+  rmg_diag_checkpoint("cfi-pointer-readback-run-stop", cfi_last_step,
+                      cfi_last_errno);
+#endif
+  pr_warning("CFI pointer readback diagnostic stopped; pipe, physical "
+             "read/write, and root continuation are disabled\n");
+  return 42;
+#endif
 
 #if RMG_DIAG_STRICT_ROLE_PLACEMENT
   int placement_error = atomic_load(&route_placement_error);

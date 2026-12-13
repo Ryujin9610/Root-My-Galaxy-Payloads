@@ -169,8 +169,10 @@ __attribute__((constructor)) static void load(void) {
   /* This diagnostic must perform at most one collector pass. */
   max_attempts = 1;
 #endif
-#if defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY
-  /* The timing-sensitive COW diagnostic must never retry on its own. */
+#if (defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY) || \
+    (defined(RMG_DIAG_CFI_POINTER_READBACK_ONLY) && \
+     RMG_DIAG_CFI_POINTER_READBACK_ONLY)
+  /* Timing-sensitive diagnostics must never retry on their own. */
   max_attempts = 1;
 #endif
 
@@ -190,6 +192,12 @@ __attribute__((constructor)) static void load(void) {
 #if defined(RMG_DIAG_COW_ONLY) && RMG_DIAG_COW_ONLY
   pr_success("validated route controlled_reclaim=on readiness_pause=on "
              "pte_mb=%d diagnostic=cow-only "
+             "cfi_write_pipe_physrw_root=disabled\n",
+             RMG_DIAG_COW_PTE_MB);
+#elif defined(RMG_DIAG_CFI_POINTER_READBACK_ONLY) && \
+    RMG_DIAG_CFI_POINTER_READBACK_ONLY
+  pr_success("validated route controlled_reclaim=on readiness_pause=on "
+             "pte_mb=%d diagnostic=cfi-pointer-readback-only "
              "cfi_write_pipe_physrw_root=disabled\n",
              RMG_DIAG_COW_PTE_MB);
 #elif defined(RMG_DIAG_UCLAMP_TRIGGER_ONLY) && \

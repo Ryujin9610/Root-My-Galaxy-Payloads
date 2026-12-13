@@ -14296,3 +14296,23 @@ reached. RMG Next still reported KernelSU not loaded, `/dev/ksu` was absent,
 and KernelSU Manager v3.3.0 reported the QGKI 5.4.289 kernel as unsupported.
 The next diagnostic should record final per-slab occupancy for both collector
 calls without raising the scan bound. See the [refreshed fdset run report](SM-G990B-G990BXXSLIZH2-readiness-fdset-refresh-20261213.md).
+
+### CFI pointer readback diagnostic (2026-12-13)
+
+One bounded RMG Next run passed the readiness/COW route and read back the
+expected `ashmem_misc.fops` pointer: 8 bytes, `errno=0`, and the observed value
+matched the diagnostic's expected `fake_fops` value. The payload then stopped
+intentionally with status 42 before CFI write, pipe access, physical
+read/write, root continuation, or KernelSU loading. RMG Next displayed a
+generic code-255 error at the exploit stage, but the durable payload checkpoint
+shows that the planned readback-only stop occurred after a match.
+
+KernelSU Manager was checked after the run. It reported **Not supported** for
+the 5.4.289 QGKI kernel; `/dev/ksu` was absent and ADB remained `uid=2000(shell)`.
+A normal reboot cleared the temporary pointer backing and returned to the
+same firmware/kernel without a panic. This confirms a useful partial exploit
+primitive, not root or a general kernel read/write capability. Do not rerun
+the readback-only artifact unchanged. Review the later CFI write/restore path
+offline before designing another one-shot diagnostic. See the [CFI pointer
+readback report](SM-G990B-G990BXXSLIZH2-cfi-pointer-readback-20261213.md) for
+the build hash, safeguards, screenshots, and stage evidence.
