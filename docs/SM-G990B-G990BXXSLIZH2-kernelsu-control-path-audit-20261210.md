@@ -286,15 +286,14 @@ separate load-only build is available at
 `e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`. Source
 inspection confirms its constructor exits with code 42 before profile setup,
 supervisor creation, or `run_exploit()`; its retained device checkpoint shows
-that it reached the intentional exit on the earlier diagnostic run. It has not
-been run again during this check.
+that it reached the intentional exit on the earlier diagnostic run. The new
+2026-12-13 run using this build is recorded below.
 
-Read-only ADB still identifies Android 16 fingerprint
+The pre-run read-only ADB baseline identified Android 16 fingerprint
 `samsung/r9qxeea/r9q:16/BP2A.250605.031.A3/G990BXXSLIZH2:user/release-keys` and
 kernel `5.4.289-qgki-32192773-abG990BXXSLIZH2`. The shell sees no `kernelsu`
 entry in `/proc/modules` and no `/dev/ksu`, `/proc/ksu`, or
-`/sys/class/misc/ksu`. No module load or exploit attempt was made during this
-check.
+`/sys/class/misc/ksu`.
 
 ## RMG Next online-resolution path and staged load-only diagnostic
 
@@ -309,24 +308,50 @@ separate catalog refresh is therefore unnecessary for the load-only check, as
 long as Payload Mode remains Online; the latest retained run record had
 `offline=false`, but that setting should be checked in the UI before starting.
 
-Host requests to the app's actual endpoints succeeded: the Atom feed returned
-current branch head `0831d4616e1ceba3c14e19bf8a9fe29068fdc804`, the manifest at
-that pinned commit returned HTTP 200, and the pinned proc-fallback daemon URL
-returned HTTP 200 with 4,849,960 bytes. The manifest still declares the
-candidate service hash above.
+At the initial host check, the Atom feed returned branch head
+`0831d4616e1ceba3c14e19bf8a9fe29068fdc804`; the manifest and pinned
+proc-fallback daemon URL at that revision both returned HTTP 200, with the
+daemon's declared 4,849,960-byte size. The run below later resolved the newer
+branch head after another documentation commit.
 
-The reviewed load-only artifact has now been copied to
+The reviewed load-only artifact was copied to
 `/sdcard/Download/rmg-load-only-r9q-20261213.so` on the phone. ADB verified its
 SHA-256 as
-`e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`. It has
-not been imported into RMG Next or executed during this check. Once the app UI
-is accessible, import this file as the local payload and run it once in Online
-mode. Confirm that the log identifies commit
-`0831d4616e1ceba3c14e19bf8a9fe29068fdc804` (or a newer branch head) and daemon
-SHA-256 `1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`,
-then expect the diagnostic's intentional exit code 42 before any exploit
-route. Restore the original COW-only payload afterwards. This only tests
-selection and verified preparation of the service; it does not test KernelSU
-registration or its control path. A later control-path test still needs a
-trigger route that avoids the observed `FUTEX_CMP_REQUEUE_PI` `EDEADLK` cleanup
-hazard.
+`e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`.
+
+## 2026-12-13 RMG Next load-only run
+
+One Online-mode run used history record
+`9455c153-73f9-4a85-bd70-5203898afebd` for profile
+`r9q-G990BXXSLIZH2`. It resolved source commit
+`445cd724f5986d40a574bf02d090e8d6bbed679a`, used the imported local payload
+with SHA-256
+`e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`, and
+downloaded and verified the proc-fallback service with SHA-256
+`1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`. The
+service is now cached at the app-private `ksud-s25u-kdp` path with that digest.
+The saved attempt descriptor records the same commit, source, and hashes.
+
+The payload emitted
+`RMG_LOAD_ONLY build=r9q-g990b-load-only-20261125-01 ... exit=42`; the app
+recorded failure code 42. The app labels that screen as a failure at
+`Running kernel exploit`, but the marker and the reviewed constructor show the
+intentional `_exit(42)` occurred before `run_exploit()`. No futex trigger, root
+continuation, or KernelSU module load ran. This confirms service selection and
+verified preparation only; it does not exercise KernelSU registration or the
+control path.
+
+After the run, the original COW-only payload was restored from
+`/sdcard/Download/cow-only-coordinated-roles-fixed-20261213.so`. Its SHA-256
+matches `cae321a516ec44d7dd7709a4345ac9dc429193a40179e0b0c2471944d6fe393c`
+both in Downloads and at the app-private `files/local-payload/local-exploit.so`
+path. RMG Next remains in Online mode with the COW-only payload selected. The
+Home screen still reports KernelSU not loaded, and read-only ADB found no
+`kernelsu` entry in `/proc/modules` and no `/dev/ksu`, `/proc/ksu`, or
+`/sys/class/misc/ksu` node.
+
+The service-cache mismatch is resolved: the experimental proc-fallback service
+is selected and verified by RMG Next. The remaining blocker is reaching
+temporary root and loading the module. Further full-route attempts remain
+deferred until the `FUTEX_CMP_REQUEUE_PI` `EDEADLK` waiter-cleanup hazard is
+addressed or a safer trigger route is established.
