@@ -296,9 +296,37 @@ entry in `/proc/modules` and no `/dev/ksu`, `/proc/ksu`, or
 `/sys/class/misc/ksu`. No module load or exploit attempt was made during this
 check.
 
-Next safe sequence: refresh RMG Next's support catalog; stage the load-only
-diagnostic and confirm the service hash is the fallback digest above; then
-restore the COW-only payload. This confirms service selection and preparation
-without exercising KernelSU registration or the risky futex route. A later
-control-path test still needs a trigger route that avoids the observed
-`FUTEX_CMP_REQUEUE_PI` `EDEADLK` cleanup hazard.
+## RMG Next online-resolution path and staged load-only diagnostic
+
+Read-only review of RMG Next at commit `af081c2` confirmed that an online run
+resolves the target from the enabled source again. `PayloadRepository` resolves
+the branch head through GitHub's Atom commit feed (falling back to the commits
+API), reads `support/targets-v3.json` at that commit, and pins the artifact URL
+to the same commit. `InstallViewModel` resolves the profile before calling
+`repository.download()`, which verifies and stages the daemon before the
+exploit stage. The app log from the last run shows that ordering as well. A
+separate catalog refresh is therefore unnecessary for the load-only check, as
+long as Payload Mode remains Online; the latest retained run record had
+`offline=false`, but that setting should be checked in the UI before starting.
+
+Host requests to the app's actual endpoints succeeded: the Atom feed returned
+current branch head `0831d4616e1ceba3c14e19bf8a9fe29068fdc804`, the manifest at
+that pinned commit returned HTTP 200, and the pinned proc-fallback daemon URL
+returned HTTP 200 with 4,849,960 bytes. The manifest still declares the
+candidate service hash above.
+
+The reviewed load-only artifact has now been copied to
+`/sdcard/Download/rmg-load-only-r9q-20261213.so` on the phone. ADB verified its
+SHA-256 as
+`e0447e1b94f6b569eef6cc040814c1a73e42ed7c8875057a9a0998a851008e38`. It has
+not been imported into RMG Next or executed during this check. Once the app UI
+is accessible, import this file as the local payload and run it once in Online
+mode. Confirm that the log identifies commit
+`0831d4616e1ceba3c14e19bf8a9fe29068fdc804` (or a newer branch head) and daemon
+SHA-256 `1eae042ffbd70848af8ec3cad8b138b70cce14f8176b88dcb435224b4256ec77`,
+then expect the diagnostic's intentional exit code 42 before any exploit
+route. Restore the original COW-only payload afterwards. This only tests
+selection and verified preparation of the service; it does not test KernelSU
+registration or its control path. A later control-path test still needs a
+trigger route that avoids the observed `FUTEX_CMP_REQUEUE_PI` `EDEADLK` cleanup
+hazard.
