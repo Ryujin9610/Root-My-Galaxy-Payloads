@@ -109,16 +109,61 @@ turned off, per the user's request to allow modules during a future KernelSU
 load. The user reported that no modules are installed. This setting change
 occurred after this run and did not affect its result.
 
-## Conclusion and next step
+## Offline source review
+
+The readiness trace pinpoints why attempt 1 did not pass the route gate. The
+monitor first sampled the waiter as runnable (`R`, ASCII 82), but after the
+trigger gate opened it never recorded the required post-gate runnable sample.
+Its first later sleep sample was `D` at poll 693 while both the trigger gate
+and pselect were active. The packed `COWTRACE` decision value is `328373`:
+poll 693, gate set, pselect active, but `runnable_after_gate` clear. In
+`readiness_block_monitor_thread()` the non-PI path treats that `D` as
+pre-runnable and exits before the final active-window recheck and before
+calling the scheduler trigger. Thus the log proves a `D` sample occurred
+during the pselect window, but the guard could not establish that it followed
+a post-gate `R` transition. This explains `blocked=0`, `calls=0`, and
+`success=0` without establishing whether the sample was the intended COW
+waitpoint.
+
+The V40 comparison shows the accepted ordering: it recorded post-gate `R` at
+poll 552, then `D` at poll 553 with gate, runnable, and pselect-active all
+set; the final recheck still found pselect active. That sample passed the
+monitor's gate. In the current attempt, no post-gate `R` event appears before
+the `D` decision. The immediate issue is therefore a missed/absent runnable
+sample in the monitor's required sequence, not evidence against the later
+direct-close behavior.
+
+The source review also explains `EBADF` on attempts 2 and 3. `prepare_route_craft()`
+builds the descriptor matrix using the current `fake_task`, `fake_lock`, and
+page-derived priority word. The caller in `main.c` prepares that matrix once
+after the initial reclaim. In the retry loop, `do_readiness_pause_route()`
+refreshes `page_base` for attempts 2 and 3, changing those pointer bitmaps,
+but does not rebuild the matrix. Only set bits in the original bitmaps get
+writable pipe ends; the remaining reserved descriptors refer to read-only
+`/dev/null`. The refreshed set can therefore select a read-only descriptor
+for writing, which makes the preflight `select()` return `-1/EBADF`. The logs
+confirm attempt 1 preflight returned `121/0`, while attempts 2 and 3 returned
+`-1/9`. Their printed words equal the requested pointer masks, but that is
+not proof that `select()` successfully evaluated those masks.
+
+The next code change should rebuild the route descriptor matrix after each
+refreshed page and require a successful preflight before entering the COW
+route. The missing post-gate `R` sample should remain separately instrumented;
+relaxing that gate without a way to distinguish a pre-existing sleep from the
+intended waitpoint would weaken the diagnostic. This review did not rerun the
+payload or change exploit code. The direct-close and cache-recheck changes
+remain untested because the run stopped before the pipe oracle.
+
+## Conclusion
 
 The attempt is inconclusive about direct-close versus `recv()`-drain release.
-It identifies the earlier readiness route as the immediate blocker: all
-three route attempts ended with status 33 because no blocked waiter or
-consumer call/success was observed, before CFI or the pipe oracle. Do not
-treat this as evidence that the order-3 release change failed. The next step
-is an offline review of why the waiter was not observed, why attempts 2 and 3
-received `EBADF`, and why the canary peek stopped at 501/512 pages. Another
-identical run would not test the release change.
+Attempt 1 passed fd preflight but failed the waiter-state gate because the
+monitor sampled `D` without first observing post-gate `R`; attempts 2 and 3
+failed earlier because the refreshed pointer masks no longer matched the
+one-time descriptor matrix. All attempts stopped before CFI or the pipe
+oracle. Do not treat this as evidence that the order-3 release change failed.
+The `501/512` canary peek remains incomplete and is not a full-stream negative.
+Another identical run would not test the release change.
 
 Captured artifacts are in
 `build/order3-close-release-20261213/`: `build.sh`, `build-flags.txt`,

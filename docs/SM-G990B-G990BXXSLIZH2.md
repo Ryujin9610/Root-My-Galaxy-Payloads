@@ -14263,10 +14263,16 @@ checkpoint. The phone did not reboot.
 This run does not evaluate the direct-close change or report a cache-gate
 miss. KernelSU Manager still reported “Niet ondersteund” for the QGKI 5.4.289
 kernel, and `/dev/ksu` was absent because the loader stage was never reached.
-The next step is to review the status-33 readiness exit offline rather than
-repeat the same run. Compared with the immediately preceding V40 run, this
-run had the same pre-requeue role tuple, but its mprotect helper ran on CPU5
-instead of CPU4 and its first pselect/lock interval was longer; attempts 2
-and 3 returned `EBADF`. The V40 run observed one blocked sample and reached
-the pipe cache gate. After this attempt, “Disable KernelSU modules” was turned
-off for future loader attempts. See the [direct-close attempt report](SM-G990B-G990BXXSLIZH2-order3-close-attempt-20261213.md).
+Offline source review found two readiness blockers. Attempt 1 sampled `D`
+while pselect was active, but the monitor had not observed a post-gate `R`
+sample, so its guard exited before calling the scheduler trigger; V40 recorded
+post-gate `R` at poll 552 followed by `D` at poll 553. Attempts 2 and 3
+refreshed the kernel page without rebuilding the descriptor matrix, which had
+been crafted from the first page's pointer bitmaps; the preflight `select()`
+therefore returned `EBADF` for the new masks. The next candidate should rebuild
+that matrix after each page refresh and retain the successful-preflight gate.
+The monitor's state-ordering issue needs separate diagnostics; weakening that
+guard without distinguishing an old sleep from the intended waitpoint would
+make the result ambiguous. The direct-close and cache changes remain
+untested. After this attempt, “Disable KernelSU modules” was turned off for
+future loader attempts. See the [direct-close attempt report](SM-G990B-G990BXXSLIZH2-order3-close-attempt-20261213.md).
