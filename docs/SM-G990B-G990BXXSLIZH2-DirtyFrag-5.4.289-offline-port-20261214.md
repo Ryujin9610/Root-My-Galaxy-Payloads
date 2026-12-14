@@ -73,7 +73,9 @@ RMG Next's offline branch adds exact-release routing for the module and
 rejects other 5.4 releases. Its DFR path now performs version and module
 selection before the first page-cache write. Both native paths embed the
 same module, and `:app:assembleDebug` succeeded with the helper present in
-both APKs. Those debug APKs were not installed.
+both APKs. The DFR debug APK was not confirmed installed. A later read-only
+pull verified that the installed app APK matches the app debug APK
+byte-for-byte; see the installed APK audit below.
 
 ## On-device diagnostic run
 
@@ -125,3 +127,42 @@ part of this test path.
 
 KernelSU source references: [`ksucalls.rs`](https://github.com/tiann/KernelSU/blob/b0bc817b4e966aa6aa830834eaf6ef765d821d40/userspace/ksud/src/ksucalls.rs#L32-L45)
 and [`setuid_hook.c`](https://github.com/tiann/KernelSU/blob/b0bc817b4e966aa6aa830834eaf6ef765d821d40/kernel/hook/setuid_hook.c#L25-L46).
+
+## Installed APK handoff diagnosis
+
+The installed RMG Next `base.apk` was pulled read-only after the run. Its
+SHA-256, `de13271fc8024c2ab41034f2b2c8c321f414baff6ae1cd28f50be8b437f5d7f4`,
+matches the debug app APK recorded in the offline build section. Its
+`lib/arm64-v8a/libdfroot.so` embeds the exact target module built in this
+port: 9,272 bytes, SHA-256
+`64196f0976ae7c8b7f9fe40abdbb6b237b79649ebb6ff1c65bc8a635fbfe01e1`.
+
+The native loader passes `package_name=<manager>` to `insmod`, then waits for
+`/dev/dfm0` or `/dev/dfm1`. The embedded `dirtyfrag-android16-5.4.ko` has no
+`package_name` module parameter, no `ksud`/`late-load` code, and no marker
+implementation. Its source only attempts to clear SELinux enforcing and
+returns `-E2BIG` from its init routine. Thus, although the module was built
+for the exact kernel and was embedded correctly, it does not implement the
+KernelSU handoff expected by the native loader.
+
+In upstream Linux 5.4, the module loader warns about an unknown parameter
+and continues to module initialization. The missing parameter alone is
+therefore not evidence that insertion was rejected. If Samsung's kernel
+retains that behavior, this helper can reach its init routine but cannot
+launch `ksud` or produce the markers, which explains the observed monitor
+timeout. This identifies a concrete source-level integration defect; it
+does not prove the DirtyFrag trigger itself succeeded because the run did not
+capture kernel logs showing that `dirtyfrag_init()` ran.
+
+Sources: [native `insmod` arguments](https://github.com/Ryujin9610/Root-My-Galaxy-Next/blob/codex/r9q-dirtyfrag-5.4/app/src/main/cpp/dfroot/libcxx.S),
+[native marker handling](https://github.com/Ryujin9610/Root-My-Galaxy-Next/blob/codex/r9q-dirtyfrag-5.4/app/src/main/cpp/dfroot/exp.c), and
+[target helper module](https://github.com/Ryujin9610/Root-My-Galaxy-Next/blob/codex/r9q-dirtyfrag-5.4/dirtyfrag-lkm/dirtyfrag.c).
+Upstream behavior is shown in Linux 5.4's
+[`unknown_module_param_cb()` and load path](https://github.com/torvalds/linux/blob/v5.4/kernel/module.c#L3528-L3544)
+and the subsequent `do_init_module()` path
+([source](https://github.com/torvalds/linux/blob/v5.4/kernel/module.c#L3659-L3687)).
+
+Next, the helper's interface must be brought into agreement with the native
+loader and the revised APK checked offline for the parameter, daemon call,
+and marker contract before another phone attempt. The Manager seccomp issue
+is a separate follow-up after the KSU handoff can run.
