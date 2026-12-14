@@ -86,6 +86,17 @@ result (probe=0, allocated=2). The runs do not isolate one allocator or
 scheduler variable, so the positive proof result does not establish that the
 current full route is ready for root continuation.
 
+The Attempt 14 build manifest records source-diff SHA-256
+fe8e537fc4f61827b92c5f482b26e4bce8da0278394c3ae418fa569420a6e034,
+RMG_DIAG_PIPE_PHYSRW_ONLY=1, RMG_DIAG_PIPE_RECLAIM_TRACE=1,
+RMG_DIAG_PIPE_CACHE_RECHECK=1 with two bounded cycles,
+RMG_DIAG_PIPE_AFTER_CFI_CONTINUE=0,
+RMG_DIAG_PIPE_ROOT_CONTINUE_EXPERIMENTAL=0, and a 512 MiB COW PTE arena. Its
+artifact was 196,536 bytes. The downloaded full-route artifact was 136,400
+bytes; the RMG run record does not carry a matching build-flags manifest for
+that artifact. The build modes and binaries therefore remain uncontrolled
+comparison variables.
+
 The public target source and artifact files did not change between commits
 bc776f6616f954efcbb5ec27c03d137b996c23af and
 e3c0af3eca907f9a10a5bf3e3998eee86cf41db0. The current local source tree has
