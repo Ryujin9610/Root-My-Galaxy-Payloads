@@ -66,12 +66,13 @@ must not be substituted for the Universal DirtyFrag route.
 
 Read-only checks showed SELinux `Enforcing`; `/dev/ksu`,
 `/sys/module/kernelsu`, `/sys/module/ksu`, `/system/bin/su`, and
-`/data/local/tmp/dfroot-ksud-started` were absent after reboot. KernelSU
-Manager v3.3.0 (`32601-2`) reported **Not supported** and said KernelSU
-currently supports only GKI kernels. This is consistent with the driver not
-being available after reboot; it is not proof of what happened during the
-trigger. `/sys/fs/pstore` was permission-denied to the ADB shell, and
-DropBox listed only older system-server crashes from 2026-12-12.
+`/data/local/tmp/dfroot-ksud-started`, and `/data/local/tmp/dfroot-ksud.log`
+were absent after reboot. ADB remained `uid=2000(shell)`. KernelSU Manager
+v3.3.0 (`32601-2`) reported **Not supported** and said KernelSU currently
+supports only GKI kernels. This is consistent with the driver not being
+available after reboot; it is not proof of what happened during the trigger.
+`/sys/fs/pstore` was permission-denied to the ADB shell, and DropBox listed
+only older system-server crashes from 2026-12-12.
 
 ## Watchdog evidence and likely stall point
 
