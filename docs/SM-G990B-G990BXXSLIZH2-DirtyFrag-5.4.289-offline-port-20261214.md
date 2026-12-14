@@ -5,19 +5,20 @@
 - Device: Samsung Galaxy S21 FE `SM-G990B` (`r9q`).
 - Firmware: `G990BXXSLIZH2`, Android 16 / API 36.
 - Kernel: `5.4.289-qgki-32192773-abG990BXXSLIZH2`.
-- Work performed: source/config applicability review and an offline RMG Next
-  helper-module build/integration.
-- No CVE trigger, module load, rooting step, or flash was performed on the
-  phone during this pass.
+- Work performed: source/config applicability review, an offline RMG Next
+  helper-module build/integration, one live Device-tier diagnostic run, and
+  post-run checks.
+- No partition flash occurred. The live run did not confirm a persistent
+  KernelSU installation or active root.
 
 ## Was the CVE-2026-43284 trigger tested on this phone?
 
-No. The prior RMG Next version check rejected this 5.4 kernel before its first
-page-cache write, because the release lacks the `android<N>` token and the
-module table had no Android 16 / Linux 5.4 entry. The existing settings being
-enabled do not show that the DirtyFrag path ran. The earlier
-[alternative LPE review](SM-G990B-G990BXXSLIZH2-alternative-LPE-leads-20261214.md)
-also found no retained DirtyFrag or CVE-2026-43284 run result.
+Yes. On 2026-12-14, RMG Next accepted the exact SM-G990B / Android 16 /
+5.4.289 device profile and started the DirtyFrag path. It reported the live
+page-cache patch operations and reached the trigger, but the run did not
+produce a success marker or confirm module initialization. This establishes
+that the path is reached on this build, not that the vulnerability was
+successfully exploited.
 
 ## Source/config applicability
 
@@ -29,8 +30,10 @@ source, RMG Next's `splice(pipe → UDP socket)` follows
 for uncloned skbs without a frag list. The inspected networking files do not
 mark these pipe/page-cache frags with `SKBFL_SHARED_FRAG`, and the SLIZH2
 source overlay does not replace those files. This is a strong source-level
-match for the behavior fixed by CVE-2026-43284, not proof of a page-cache
-write on the live phone.
+match for the behavior fixed by CVE-2026-43284. In the live run, RMG reported
+its page-cache patch writes, but the lack of a success marker means this is
+not proof that the target kernel accepted the exploit or initialized the
+helper module.
 
 The upstream V4bel PoC is reported to rely on `MSG_SPLICE_PAGES`, which is
 not available on pre-6.5 kernels. RMG Next uses the hardened DFRoot-style
@@ -72,11 +75,53 @@ selection before the first page-cache write. Both native paths embed the
 same module, and `:app:assembleDebug` succeeded with the helper present in
 both APKs. Those debug APKs were not installed.
 
-## Next validation
+## On-device diagnostic run
 
-When the phone is available, make one diagnostic run from RMG Next using the
-exact **Device** payload tier, with the module-loading step enabled. Then
-check the run report, KernelSU Manager status, and `/dev/ksu` state. This
-offline build is not yet evidence that the CVE trigger succeeds, that the
-module initializes, or that KernelSU registers. No partition flashing is
+The run used RMG Next `0.13+local.af081c2` (`30038310`), the exact **Device**
+payload tier, and KernelSU/module loading enabled; no KernelSU modules were
+installed. RMG verified and staged the 4,849,960-byte KernelSU service, then
+reported patching `crash_dump64`, `libstagefrighthw.so`, and `libc++.so`. The
+trigger reached `libc++: mutex acquired, loading custom module`. The run log
+labels this route “no helper, no Shizuku, no temporary root”; the stored
+`shizuku_mode=true` preference did not mean Shizuku participated in this
+DirtyFrag path.
+
+The native monitor printed `***FAILED***: check logs`, restored its
+trampoline and shellcode, and dropped the cache. In the inspected RMG Next
+source, that generic message means neither `/dev/dfm0` (success) nor
+`/dev/dfm1` (explicit daemon error) was observed within the five-second
+monitor window; it does not identify which exploit or module-init step failed.
+See the [marker handling in RMG Next](https://github.com/Ryujin9610/Root-My-Galaxy-Next/blob/codex/r9q-dirtyfrag-5.4/app/src/main/cpp/dfroot/exp.c#L596-L619).
+RMG waited up to 120 seconds for independent root confirmation and found none.
+
+![RMG Next DirtyFrag result](images/SM-G990B-G990BXXSLIZH2-DirtyFrag-RMG-result-20261214.png)
+
+![KernelSU Manager after the run](images/SM-G990B-G990BXXSLIZH2-DirtyFrag-KSU-manager-20261214.png)
+
+Post-run shell-visible checks found no `/dev/ksu`, no `/system/bin/su`, no
+KernelSU entry in `/proc/modules`, and no `/sys/module/kernelsu` or
+`/sys/module/ksu` entry. The shell could not read `/data/adb/ksud`. KernelSU
+Manager v3.3.0 displayed “Not supported” for this non-GKI 5.4 kernel.
+
+The Manager log adds a control-path clue, but not proof of root. At 17:52,
+`libksud.so debug su` ran under app UID `10152` and was killed by Android
+seccomp when it issued arm64 syscall 142 (`reboot`). In the inspected
+KernelSU source, `ksud` uses `SYS_reboot` with install-magic arguments to
+request a driver file descriptor, while the manager-UID hook arranges for
+that syscall to pass the app seccomp filter. The denial shows that the
+exception was not in effect for this Manager process at that time. This is
+consistent with the KSU manager hook being unavailable or not recognizing
+this UID, but does not establish why the DirtyFrag chain failed. A separate
+Manager process named `me.weishu.kernelsu:root:0` also had app UID `10152` and
+crashed when Android rejected a writable `main.jar`, so its process name is
+not evidence that it ran as root.
+
+RMG reported patch writes, but this run does not confirm a working exploit,
+a loaded helper module, or an active KernelSU driver. The next useful work is
+source/log analysis of the transition from the trigger to the module
+initializer and the manager handshake; repeating the attempt before that
+distinction is clearer would not add much evidence. No partition flashing is
 part of this test path.
+
+KernelSU source references: [`ksucalls.rs`](https://github.com/tiann/KernelSU/blob/b0bc817b4e966aa6aa830834eaf6ef765d821d40/userspace/ksud/src/ksucalls.rs#L32-L45)
+and [`setuid_hook.c`](https://github.com/tiann/KernelSU/blob/b0bc817b4e966aa6aa830834eaf6ef765d821d40/kernel/hook/setuid_hook.c#L25-L46).
