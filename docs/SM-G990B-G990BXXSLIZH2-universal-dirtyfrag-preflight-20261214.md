@@ -1,4 +1,4 @@
-# SM-G990B G990BXXSLIZH2 Universal DirtyFrag preflight
+# SM-G990B G990BXXSLIZH2 Universal DirtyFrag preflight and attempt
 
 | Field | Value |
 | --- | --- |
@@ -73,6 +73,38 @@ being available after reboot; it is not proof of what happened during the
 trigger. `/sys/fs/pstore` was permission-denied to the ADB shell, and
 DropBox listed only older system-server crashes from 2026-12-12.
 
+## Watchdog evidence and likely stall point
+
+The local Android bugreport contains Samsung's nested retained kernel log.
+It shows the fixed CFI resolver succeeding:
+
+```text
+[ 1120.149867] [0: insmod:17275] dirtyfrag: resolved sprint_symbol CFI jump table ffffffc011875010 -> ffffffc0104a277c
+```
+
+The retained kernel log ends at uptime `1120.161883`, about 12 ms after
+that message, with no `kallsyms_lookup_name`, kprobe, helper-start, or KSU
+registration message afterward. Samsung's event history records a warm reset
+by watchdog bite and the latest reset record is
+`TZBSP_ERR_FATAL_NON_SECURE_WDT`. This is a watchdog reset after the trigger,
+not evidence of the earlier rtmutex `BUG_ON` recurring; no matching Linux
+`BUG` or `Oops` is present in this attempt's retained log segment.
+
+The next operation in the LKM source after the successful CFI resolver is
+`scan_one_dir()`. It checks addresses at a four-byte stride, up to 1,048,576
+iterations per direction over a 4 MiB range, calling `sprint_symbol()` for
+each candidate. The target symbol map places the `kallsyms_lookup_name`
+address about `0xc0800` (788,480 bytes, roughly 197,120 candidates) below the
+resolved `sprint_symbol` body. The scan has no progress logging or
+`cond_resched()` call. This makes the symbol scan the leading stall hypothesis,
+but the retained trace does not prove that the loop itself caused the
+watchdog; the next exact operation is not logged.
+
+RMG Next's native trigger monitor waits five seconds for `/dev/dfm0` or
+`/dev/dfm1`. A user-space timeout cannot establish that the module's kernel
+`init` function returned. The current run's history stayed in `Exploiting`,
+so the root handoff and KernelSU service startup remain unverified.
+
 The history field `usedShizuku=true` reflects the saved Shizuku-mode
 preference in this build's history writer; the run log itself says the
 Universal DirtyFrag route uses no Shizuku, helper, or temporary root. It is
@@ -80,7 +112,10 @@ not evidence that Shizuku participated in either attempt.
 
 ## Next step
 
-Review the handoff immediately after `mutex acquired, loading custom module`
-and obtain whatever unprivileged crash evidence is available before another
-exploit attempt. The Generic preflight must not be retried unchanged; it stops
-before DirtyFrag because the generic feed returns HTTP 404.
+Review and bound the post-CFI symbol scan offline before another phone
+attempt. Add stage/progress evidence around `scan_one_dir()` and verify a
+faster exact-kernel lookup strategy against the target symbol map. Do not
+repeat this unmodified scan: the current run reached it and the phone reset
+under the watchdog before the helper or KernelSU registration stages.
+The Generic preflight remains a separate failure: its missing feed returns
+HTTP 404 before DirtyFrag.
