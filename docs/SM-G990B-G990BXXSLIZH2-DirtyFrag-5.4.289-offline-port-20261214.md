@@ -6,8 +6,8 @@
 - Firmware: `G990BXXSLIZH2`, Android 16 / API 36.
 - Kernel: `5.4.289-qgki-32192773-abG990BXXSLIZH2`.
 - Work performed: source/config applicability review, a revised offline RMG
-  Next helper-module build/integration, two live Device-tier diagnostic runs,
-  and post-run checks.
+  Next helper-module build/integration, two earlier Device-tier runs, one
+  later root-disabled V79 diagnostic run, and post-run checks.
 - No partition flash occurred. The live run did not confirm a persistent
   KernelSU installation or active root.
 
@@ -231,11 +231,56 @@ Binary checks confirmed that each APK embeds the exact new module bytes in
 The updated app APK was installed with `adb install -r`; Package Manager
 reports `0.13+local.7e54c39` (`versionCode=30054916`), and the installed
 `base.apk` SHA-256 matches the app debug APK. The DFR APK was built but not
-installed. No exploit was run after this install, so this fix has not yet been
-validated on the phone. Gradle completed with existing C/C++ and Kotlin
-warnings. The module build reported `llvm-nm: not found` but completed LTO,
-MODPOST, and linking without unresolved symbols or CRC errors; no tests were
-run.
+installed. A later V79 diagnostic did not reach the helper/module handoff, so
+this fix has not yet been validated on the phone. Gradle completed with
+existing C/C++ and Kotlin warnings. The module build reported
+`llvm-nm: not found` but completed LTO, MODPOST, and linking without
+unresolved symbols or CRC errors; no tests were run.
+
+## Follow-up V79 diagnostic run (22:00–22:03)
+
+After an ADB reboot, RMG Next `0.13+local.7e54c39` ran the exact SM-G990B /
+5.4.289 Device profile once (record
+`a7a17fa3-2249-4956-9f88-70d95a614e73`, 214.3 seconds). The log says the
+local payload was `rmg-v79-cache-marker-root-disabled.so`. The phone's
+`files/local-payload/local-exploit.so` was 197,168 bytes with SHA-256
+`0dd8e27f2c195313414b554dea75554c72efe1c73c77c239cfc06f087be2c88f`, matching
+the V79 diagnostic artifact. The run used Shizuku transport and KernelSU
+manager v3.3.0 was already installed.
+
+This root-disabled diagnostic is not the helper-module handoff route. Its
+source explicitly stops before physical read/write, Android root, and
+KernelSU loading, so the module `sprint_symbol.cfi_jt` fix was not exercised.
+The payload's one outer attempt logged a first readiness route with no calls,
+then a second route with one call and one success. The canary reported
+`fops_changed=0`, `mutated=0`, and an incomplete negative peek. It then reached
+the payload CFI write and failed:
+
+```text
+[*] readiness-cow cfi miss attempt=1/3 step=33 errno=0
+[*] fops probe: open fd=10 errno=0
+[*] cfi write ret=-1 errno=22
+[*] readiness-cow route done calls=1 success=1 step=1 errno=22
+[+] pipe-physrw-summary ... done=0 root=0 kaslr=1
+[-] exploit attempt=1/1 failed status=1
+RMG backing keeper started; reboot releases retained pages
+```
+
+The run ended Failed at `Running kernel exploit` with code 255. In source,
+`step=1` is the first `try_cfi_stage()` write. `configfs_write_once()` can
+return `-1/EINVAL` from either ashmem-name setup or its later `pwrite`; this
+run did not log which substep failed. No physical read/write, root, module
+handoff, or KernelSU driver load followed. Checks found no
+`dfroot-ksud-started`, `dfroot-ksud.log`, `/dev/dfm0`, `/dev/dfm1`,
+`/dev/ksu`, `/sys/module/kernelsu`, `/sys/module/ksu`, or `/system/bin/su`;
+SELinux remained `Enforcing`.
+
+This `cfi write` is separate from the Clang CFI jump-table check in the helper
+module. The payload log also reports `CMP_REQUEUE_PI ret=-1 errno=35
+(EDEADLK=35)`, so do not repeat V79 unchanged. After the run, an ADB reboot
+released retained pages; `sys.boot.reason=reboot,shell`,
+`sys.boot_completed=1`, and the expected firmware fingerprint confirmed a
+clean recovery. This attempt did not panic. No partition was flashed.
 
 ## Installed APK and helper handoff
 
@@ -262,12 +307,13 @@ timeout. The new run was recorded as Failed instead of repeating the old
 unverified success label. The updated `UniversalVerdictTest.kt` was not run; the debug
 APK build and live run were checked.
 
-The first barrier is identified and the CFI-anchor fix is installed. On the
-next authorized diagnostic run, capture the kernel line confirming the
-`sprint_symbol` CFI jump-table resolution, then check kprobe registration,
-`dfroot-ksud-started`, and `dfroot-ksud.log`. Those observations will tell us
-whether execution passed module initialization and reached the DEFEX/helper
-handoff. The native loader and target helper sources are in the
+The first helper-module barrier is identified and its CFI-anchor fix is
+installed, but the later V79 run stopped earlier at its own CFI write and did
+not exercise the helper. Do not repeat V79 unchanged. Continue offline review
+of the ashmem/configfs write path and the PI-futex waiter invariant risk; a
+future phone attempt should use a reviewed root-capable candidate that reaches
+the helper safely. Then confirm the module's CFI-resolution line, DEFEX kprobe
+status, and first helper marker. The native loader and target helper sources are in the
 [RMG Next fork](https://github.com/Ryujin9610/Root-My-Galaxy-Next/tree/codex/r9q-dirtyfrag-5.4); the
 kernel behavior for unknown module parameters is in Linux 5.4's
 [`unknown_module_param_cb()` and `parse_args()`](https://github.com/torvalds/linux/blob/v5.4/kernel/module.c#L3528-L3544)
