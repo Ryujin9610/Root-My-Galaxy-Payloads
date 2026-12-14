@@ -7,7 +7,7 @@
 - Kernel: `5.4.289-qgki-32192773-abG990BXXSLIZH2`.
 - Live Android security patch: `2026-08-05`.
 - Review: source/config inspection plus a reversible RFCOMM permission/API
-  smoke test; no exploit or peer/close race was run.
+  smoke test; no CVE-2026-43284 or RFCOMM peer/close exploit was run.
 
 ## Current RMG trigger and repository inventory
 
@@ -21,6 +21,46 @@ repository to substitute. The exact-target GhostLock comparison also found
 the same general PI-futex/COW route, so changing runners does not avoid the
 firmware's rt-mutex behavior. See the [rt-mutex comparison](SM-G990B-G990BXXSLIZH2-rtmutex-fix-comparison-20261213.md)
 and [peer-port comparison](SM-G990B-G990BXXSLIZH2-peer-port-comparison-20261213.md).
+
+## DirtyFrag / CVE-2026-43284 compatibility audit
+
+I found no record that the CVE-2026-43284 page-cache write was triggered on
+this phone. The RMG Next app log and retained install-history records contain
+no `DirtyFrag` or `CVE-2026-43284` run entry. The Dec. 10 V35 run stopped in a
+bounded collector before the exploit stage; the V36 run used the RMG
+PI-futex payload and explicitly logged `CMP_REQUEUE_PI ... EDEADLK`. The
+`Auto Root via DirtyFrag` setting being enabled in those settings snapshots
+does not establish that its separate chain ran.
+
+The installed RMG Next build is `0.13+local.af081c2`. Its source has a
+DirtyFrag/DFRoot path, but the current path refuses this kernel before the
+page-cache trigger:
+
+- `DeviceSnapshot.kmi()` maps GKI families beginning at 5.10 and returns null
+  for `5.4.289-qgki-32192773-abG990BXXSLIZH2`, which has no `android<N>` token.
+  `GenericDaemon.covers()` returns false for a null KMI, so
+  `UniversalRootRun.plan()` cannot stage a matching KernelSU daemon.
+- The native DirtyFrag image table has no Android 16 / Linux 5.4 module. Its
+  `read_device_versions()` also requires an `android<N>` token in the release;
+  it would return before `patch_ko()` reaches `patch_file_cbc()`, the first
+  operation that uses the CVE page-cache write.
+
+This agrees with the remembered “not compatible” result: the DirtyFrag chain
+in the installed RMG Next build cannot complete on this kernel, and its
+preflight prevents the trigger from running. This is distinct from whether the
+kernel source itself contains the bug.
+
+For source applicability, the supplied 5.4.289 config enables
+`CONFIG_XFRM_USER=y`, `CONFIG_INET_ESP=y`, and `CONFIG_INET6_ESP=y`; it has
+`CONFIG_AF_RXRPC` disabled. In the baseline source, `udp_sendpage()` feeds
+`ip_append_page()`, while IPv4 and IPv6 ESP input skip `skb_cow_data()` for
+uncloned nonlinear skbs without a frag list and do not check for shared page
+fragments. The SLIZH2 firmware delta contains no replacement for the relevant
+UDP, ESP, or skb source files. This is a strong source-level match for the ESP
+bug described by CVE-2026-43284, not evidence that an exploit ran on the live
+kernel. The CVE fix marks shared UDP splice fragments and makes ESP copy them
+before in-place decryption; see the [Linux CVE
+announcement](https://kernel.googlesource.com/pub/scm/linux/security/vulns/%2B/refs/heads/master/cve/published/2026/CVE-2026-43284.mbox).
 
 ## Copy Fail / CVE-2026-31431 check
 
